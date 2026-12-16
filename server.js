@@ -9,6 +9,7 @@ const PORT = process.env.PORT || 3000;
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'changeme';
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
+const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 
 // 既存DBに不足カラムがあれば安全に追加
@@ -30,39 +31,39 @@ function ensureOrderColumns() {
 }
 ensureOrderColumns();
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
-
-function basicAuth(req, res, next) {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Basic ')) {
-    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
-    return res.status(401).send('Authentication required');
+function verifyStripeWebhookSignature(rawBodyBuffer, sigHeader, secret) {
+  if (!secret || !sigHeader || !Buffer.isBuffer(rawBodyBuffer)) {
+    return false;
   }
 
-  const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
-  const colonIdx = decoded.indexOf(':');
-  const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : '';
-  const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : '';
+  const parts = String(sigHeader).split(',');
+  let timestamp = '';
+  const signatures = [];
 
-  const userBuf = Buffer.from(user);
-  const expectedUserBuf = Buffer.from(ADMIN_USER);
-  const passBuf = Buffer.from(pass);
-  const expectedPassBuf = Buffer.from(ADMIN_PASS);
-
-  const validUser =
-    userBuf.length === expectedUserBuf.length &&
-    crypto.timingSafeEqual(userBuf, expectedUserBuf);
-  const validPass =
-    passBuf.length === expectedPassBuf.length &&
-    crypto.timingSafeEqual(passBuf, expectedPassBuf);
-
-  if (!validUser || !validPass) {
-    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
-    return res.status(401).send('Invalid credentials');
+  for (const part of parts) {
+    const [k, v] = part.split('=');
+    if (k === 't') timestamp = v;
+    if (k === 'v1' && v) signatures.push(v);
   }
 
-  return next();
+  if (!timestamp || signatures.length === 0) {
+    return false;
+  }
+
+  const signedPayload = `${timestamp}.${rawBodyBuffer.toString('utf8')}`;
+  const expectedHex = crypto
+    .createHmac('sha256', secret)
+    .update(signedPayload, 'utf8')
+    .digest('hex');
+  const expectedBuf = Buffer.from(expectedHex, 'utf8');
+
+  return signatures.some((sig) => {
+    const sigBuf = Buffer.from(sig, 'utf8');
+    return (
+      sigBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(sigBuf, expectedBuf)
+    );
+  });
 }
 
 function getBaseUrl(req) {
@@ -217,6 +218,91 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
   });
 
   return tx(orderId, stripeSessionId);
+}
+
+// Stripe Webhook（express.json() より前に配置して生ボディを検証）
+app.post(
+  '/api/webhooks/stripe',
+  express.raw({ type: 'application/json' }),
+  (req, res) => {
+    const sigHeader = req.headers['stripe-signature'];
+    if (!STRIPE_WEBHOOK_SECRET) {
+      return res.status(500).send('STRIPE_WEBHOOK_SECRET is not configured');
+    }
+
+    const isValid = verifyStripeWebhookSignature(
+      req.body,
+      sigHeader,
+      STRIPE_WEBHOOK_SECRET,
+    );
+    if (!isValid) {
+      return res.status(400).send('Invalid Stripe webhook signature');
+    }
+
+    let event;
+    try {
+      event = JSON.parse(req.body.toString('utf8'));
+    } catch (_) {
+      return res.status(400).send('Invalid JSON payload');
+    }
+
+    try {
+      if (
+        event.type === 'checkout.session.completed' ||
+        event.type === 'checkout.session.async_payment_succeeded'
+      ) {
+        const session = event.data?.object || {};
+        if (session.payment_status === 'paid') {
+          const rawOrderId =
+            session.metadata?.order_id || session.client_reference_id;
+          const orderId = Number(rawOrderId);
+          if (Number.isInteger(orderId) && orderId > 0) {
+            finalizePaidOrderTx(orderId, session.id || '');
+          }
+        }
+      }
+
+      return res.json({ received: true });
+    } catch (err) {
+      console.error('Webhook processing error:', err);
+      return res.status(500).send('Webhook handler error');
+    }
+  },
+);
+
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+function basicAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Basic ')) {
+    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
+    return res.status(401).send('Authentication required');
+  }
+
+  const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+  const colonIdx = decoded.indexOf(':');
+  const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : '';
+  const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : '';
+
+  const userBuf = Buffer.from(user);
+  const expectedUserBuf = Buffer.from(ADMIN_USER);
+  const passBuf = Buffer.from(pass);
+  const expectedPassBuf = Buffer.from(ADMIN_PASS);
+
+  const validUser =
+    userBuf.length === expectedUserBuf.length &&
+    crypto.timingSafeEqual(userBuf, expectedUserBuf);
+  const validPass =
+    passBuf.length === expectedPassBuf.length &&
+    crypto.timingSafeEqual(passBuf, expectedPassBuf);
+
+  if (!validUser || !validPass) {
+    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
+    return res.status(401).send('Invalid credentials');
+  }
+
+  return next();
 }
 
 // サイト設定取得
