@@ -1,7 +1,5 @@
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const https = require('https');
 const express = require('express');
 const db = require('./db');
 
@@ -9,199 +7,219 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'change-me-local';
-const STRIPE_SECRET_KEY = String(process.env.STRIPE_SECRET_KEY || '').trim();
+const ADMIN_PASS = process.env.ADMIN_PASS || 'changeme';
+const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
+const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 
-const uploadsDir = path.join(__dirname, 'public', 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
+// 既存DBに不足カラムがあれば安全に追加
+function ensureOrderColumns() {
+  const cols = db
+    .prepare('PRAGMA table_info(orders)')
+    .all()
+    .map((c) => c.name);
+  if (!cols.includes('stripe_session_id')) {
+    db.exec(
+      "ALTER TABLE orders ADD COLUMN stripe_session_id TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  if (!cols.includes('stock_deducted')) {
+    db.exec(
+      'ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0',
+    );
+  }
 }
+ensureOrderColumns();
 
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-function timingSafeEqualStr(a, b) {
-  const bufA = Buffer.from(String(a ?? ''), 'utf8');
-  const bufB = Buffer.from(String(b ?? ''), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function requireAdminAuth(req, res, next) {
+function basicAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Basic ')) {
-    res.set(
-      'WWW-Authenticate',
-      'Basic realm="Chana Store Admin", charset="UTF-8"',
-    );
-    return res.status(401).json({ error: '認証が必要です' });
+    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
+    return res.status(401).send('Authentication required');
   }
 
-  let decoded = '';
-  try {
-    decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
-  } catch (err) {
-    res.set(
-      'WWW-Authenticate',
-      'Basic realm="Chana Store Admin", charset="UTF-8"',
-    );
-    return res.status(401).json({ error: '認証情報が不正です' });
-  }
+  const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+  const colonIdx = decoded.indexOf(':');
+  const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : '';
+  const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : '';
 
-  const colonIndex = decoded.indexOf(':');
-  if (colonIndex === -1) {
-    res.set(
-      'WWW-Authenticate',
-      'Basic realm="Chana Store Admin", charset="UTF-8"',
-    );
-    return res.status(401).json({ error: '認証情報が不正です' });
-  }
+  const userBuf = Buffer.from(user);
+  const expectedUserBuf = Buffer.from(ADMIN_USER);
+  const passBuf = Buffer.from(pass);
+  const expectedPassBuf = Buffer.from(ADMIN_PASS);
 
-  const user = decoded.slice(0, colonIndex);
-  const pass = decoded.slice(colonIndex + 1);
+  const validUser =
+    userBuf.length === expectedUserBuf.length &&
+    crypto.timingSafeEqual(userBuf, expectedUserBuf);
+  const validPass =
+    passBuf.length === expectedPassBuf.length &&
+    crypto.timingSafeEqual(passBuf, expectedPassBuf);
 
-  if (
-    !timingSafeEqualStr(user, ADMIN_USER) ||
-    !timingSafeEqualStr(pass, ADMIN_PASS)
-  ) {
-    res.set(
-      'WWW-Authenticate',
-      'Basic realm="Chana Store Admin", charset="UTF-8"',
-    );
-    return res
-      .status(401)
-      .json({ error: 'ユーザー名またはパスワードが正しくありません' });
+  if (!validUser || !validPass) {
+    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
+    return res.status(401).send('Invalid credentials');
   }
 
   return next();
 }
 
 function getBaseUrl(req) {
-  if (process.env.APP_URL && String(process.env.APP_URL).trim()) {
-    return String(process.env.APP_URL).trim().replace(/\/+$/, '');
-  }
+  if (APP_URL) return APP_URL;
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  const host = req.get('host') || `localhost:${PORT}`;
+  const host = req.get('host');
   return `${proto}://${host}`;
 }
 
-function createStripeCheckoutSession({
-  secretKey,
+async function createStripeCheckoutSession({
   orderId,
-  customerEmail,
   items,
-  successUrl,
-  cancelUrl,
+  customerEmail,
+  baseUrl,
 }) {
-  return new Promise((resolve, reject) => {
-    const params = new URLSearchParams();
-    params.append('mode', 'payment');
-    params.append('success_url', successUrl);
-    params.append('cancel_url', cancelUrl);
-    params.append('client_reference_id', String(orderId));
-    if (customerEmail) {
-      params.append('customer_email', String(customerEmail).trim());
-    }
+  if (!STRIPE_SECRET_KEY) {
+    throw new Error('STRIPE_SECRET_KEY が設定されていません');
+  }
 
-    items.forEach((item, idx) => {
-      params.append(`line_items[${idx}][price_data][currency]`, 'jpy');
-      params.append(
-        `line_items[${idx}][price_data][product_data][name]`,
-        String(item.title),
-      );
-      params.append(
-        `line_items[${idx}][price_data][unit_amount]`,
-        String(Math.round(Number(item.price))),
-      );
-      params.append(
-        `line_items[${idx}][quantity]`,
-        String(Math.round(Number(item.qty))),
-      );
-    });
+  const params = new URLSearchParams();
+  params.append('mode', 'payment');
+  params.append(
+    'success_url',
+    `${baseUrl}/?checkout=success&order_id=${orderId}&session_id={CHECKOUT_SESSION_ID}#sec-cart-page`,
+  );
+  params.append(
+    'cancel_url',
+    `${baseUrl}/?checkout=cancel&order_id=${orderId}#sec-cart-page`,
+  );
+  params.append('client_reference_id', String(orderId));
+  params.append('metadata[order_id]', String(orderId));
+  if (customerEmail) {
+    params.append('customer_email', String(customerEmail).trim());
+  }
 
-    const payload = params.toString();
-
-    const stripeReq = https.request(
-      {
-        hostname: 'api.stripe.com',
-        path: '/v1/checkout/sessions',
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${secretKey}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': Buffer.byteLength(payload),
-        },
-      },
-      (stripeRes) => {
-        let raw = '';
-        stripeRes.on('data', (chunk) => {
-          raw += chunk;
-        });
-        stripeRes.on('end', () => {
-          let parsed = null;
-          try {
-            parsed = JSON.parse(raw);
-          } catch (_) {
-            return reject(new Error('Stripe応答の解析に失敗しました'));
-          }
-          if (
-            stripeRes.statusCode < 200 ||
-            stripeRes.statusCode >= 300 ||
-            !parsed.url
-          ) {
-            const msg =
-              (parsed && parsed.error && parsed.error.message) ||
-              'Stripe決済セッションの作成に失敗しました';
-            return reject(new Error(msg));
-          }
-          return resolve(parsed);
-        });
-      },
+  items.forEach((item, index) => {
+    params.append(`line_items[${index}][price_data][currency]`, 'jpy');
+    params.append(
+      `line_items[${index}][price_data][product_data][name]`,
+      String(item.title),
     );
-
-    stripeReq.on('error', (err) => {
-      reject(new Error(`Stripe通信エラー: ${err.message}`));
-    });
-
-    stripeReq.write(payload);
-    stripeReq.end();
+    params.append(
+      `line_items[${index}][price_data][unit_amount]`,
+      String(Math.round(Number(item.price))),
+    );
+    params.append(
+      `line_items[${index}][quantity]`,
+      String(Math.round(Number(item.qty))),
+    );
   });
+
+  const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: params.toString(),
+  });
+
+  const sessionData = await stripeRes.json();
+  if (!stripeRes.ok || !sessionData.url) {
+    throw new Error(
+      sessionData?.error?.message ||
+        'Stripe Checkout セッションの作成に失敗しました',
+    );
+  }
+
+  return sessionData;
 }
 
-// 画像アップロードAPI（public/uploads/ に保存・管理画面用）
-app.post('/api/upload', requireAdminAuth, (req, res) => {
-  const { filename = 'image.png', dataUrl = '' } = req.body || {};
-  const match = String(dataUrl).match(
-    /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,(.+)$/i,
+async function fetchStripeCheckoutSession(sessionId) {
+  if (!STRIPE_SECRET_KEY) {
+    throw new Error('STRIPE_SECRET_KEY が設定されていません');
+  }
+
+  const stripeRes = await fetch(
+    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
+      },
+    },
   );
-  if (!match) {
-    return res.status(400).json({
-      error: 'PNG / JPG / WEBP / GIF の画像ファイルを選択してください',
-    });
+
+  const sessionData = await stripeRes.json();
+  if (!stripeRes.ok) {
+    throw new Error(
+      sessionData?.error?.message || 'Stripe 決済状況の確認に失敗しました',
+    );
   }
 
-  const mime = match[1].toLowerCase();
-  const base64Data = match[2];
-  const extMap = {
-    'image/png': '.png',
-    'image/jpeg': '.jpg',
-    'image/jpg': '.jpg',
-    'image/webp': '.webp',
-    'image/gif': '.gif',
-  };
-  const ext = extMap[mime] || path.extname(filename) || '.png';
-  const safeName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-  const filePath = path.join(uploadsDir, safeName);
+  return sessionData;
+}
 
-  try {
-    fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
-    res.status(201).json({ url: `/uploads/${safeName}` });
-  } catch (err) {
-    res.status(500).json({ error: '画像の保存に失敗しました' });
-  }
-});
+function finalizePaidOrderTx(orderId, stripeSessionId) {
+  const tx = db.transaction((targetOrderId, sessionId) => {
+    const order = db
+      .prepare('SELECT * FROM orders WHERE id = ?')
+      .get(targetOrderId);
+    if (!order) {
+      throw new Error('注文が見つかりません');
+    }
 
-// サイトデザイン設定取得
+    if (Number(order.stock_deducted) === 1) {
+      return {
+        alreadyFinalized: true,
+        orderId: order.id,
+        status: order.status,
+      };
+    }
+
+    const orderItems = JSON.parse(order.items_json || '[]');
+    for (const item of orderItems) {
+      const productId = Number(item.productId);
+      const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+      const prod = db
+        .prepare('SELECT * FROM products WHERE id = ?')
+        .get(productId);
+
+      if (!prod) {
+        throw new Error(`商品「${item.title}」が見つかりません`);
+      }
+      if (Number(prod.stock) < qty) {
+        throw new Error(
+          `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
+        );
+      }
+    }
+
+    for (const item of orderItems) {
+      const productId = Number(item.productId);
+      const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+      db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(
+        qty,
+        productId,
+      );
+    }
+
+    db.prepare(
+      `
+      UPDATE orders
+      SET status = '新規注文',
+          stock_deducted = 1,
+          stripe_session_id = CASE WHEN ? != '' THEN ? ELSE stripe_session_id END
+      WHERE id = ?
+    `,
+    ).run(sessionId || '', sessionId || '', targetOrderId);
+
+    return { alreadyFinalized: false, orderId: order.id, status: '新規注文' };
+  });
+
+  return tx(orderId, stripeSessionId);
+}
+
+// サイト設定取得
 app.get('/api/settings', (req, res) => {
   const rows = db
     .prepare('SELECT setting_key, setting_value FROM site_settings')
@@ -213,13 +231,19 @@ app.get('/api/settings', (req, res) => {
   res.json({ settings });
 });
 
-// [デザイン管理画面] サイトデザイン設定更新
-app.put('/api/settings', requireAdminAuth, (req, res) => {
+// [管理画面] サイト設定更新
+app.put('/api/settings', basicAuth, (req, res) => {
+  const updates = req.body && typeof req.body === 'object' ? req.body : {};
+  const upsert = db.prepare(`
+    INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+  `);
+
   const allowedKeys = [
     'logo_url',
-    'header_image_url',
     'banner_url',
     'banner_text',
+    'header_image_url',
     'cart_icon_style',
     'search_icon_style',
     'icon_btn_size',
@@ -232,19 +256,15 @@ app.put('/api/settings', requireAdminAuth, (req, res) => {
     'section_gap',
   ];
 
-  const upsert = db.prepare(`
-    INSERT INTO site_settings (setting_key, setting_value)
-    VALUES (?, ?)
-    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
-  `);
-
-  const body = req.body || {};
-  for (const key of allowedKeys) {
-    if (Object.prototype.hasOwnProperty.call(body, key)) {
-      upsert.run(key, String(body[key] ?? '').trim());
+  const saveTx = db.transaction((entries) => {
+    for (const [k, v] of entries) {
+      if (allowedKeys.includes(k)) {
+        upsert.run(k, String(v ?? ''));
+      }
     }
-  }
+  });
 
+  saveTx(Object.entries(updates));
   const rows = db
     .prepare('SELECT setting_key, setting_value FROM site_settings')
     .all();
@@ -255,15 +275,9 @@ app.put('/api/settings', requireAdminAuth, (req, res) => {
   res.json({ settings });
 });
 
-// 商品一覧取得（検索・カテゴリ・タグ・人気・在庫フィルタ対応）
+// 商品一覧取得
 app.get('/api/products', (req, res) => {
-  const {
-    q = '',
-    category = '',
-    tag = '',
-    popular = '',
-    inStock = '',
-  } = req.query;
+  const { q = '', category = '', popular = '', inStock = '' } = req.query;
   const conditions = [];
   const params = [];
 
@@ -278,10 +292,6 @@ app.get('/api/products', (req, res) => {
     conditions.push('category = ?');
     params.push(category.trim());
   }
-  if (tag.trim()) {
-    conditions.push('tags LIKE ?');
-    params.push(`%${tag.trim()}%`);
-  }
   if (popular === '1' || popular === 'true') {
     conditions.push('is_popular = 1');
   }
@@ -294,7 +304,6 @@ app.get('/api/products', (req, res) => {
   const rows = db
     .prepare(`SELECT * FROM products ${whereSql} ORDER BY id DESC`)
     .all(...params);
-
   res.json({ products: rows });
 });
 
@@ -311,8 +320,8 @@ app.get('/api/products/:id', (req, res) => {
   res.json({ product });
 });
 
-// [ショップ運営管理画面] 商品作成
-app.post('/api/products', requireAdminAuth, (req, res) => {
+// [管理画面] 商品作成
+app.post('/api/products', basicAuth, (req, res) => {
   const {
     title,
     price,
@@ -363,8 +372,8 @@ app.post('/api/products', requireAdminAuth, (req, res) => {
   res.status(201).json({ product: created });
 });
 
-// [ショップ運営管理画面] 商品更新
-app.put('/api/products/:id', requireAdminAuth, (req, res) => {
+// [管理画面] 商品更新
+app.put('/api/products/:id', basicAuth, (req, res) => {
   const id = Number(req.params.id);
   const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
   if (!existing) {
@@ -396,7 +405,7 @@ app.put('/api/products/:id', requireAdminAuth, (req, res) => {
       ? Math.round(Number(proper_price))
       : null,
     String(category).trim(),
-    String(tags || '').trim(),
+    String(tags ?? '').trim(),
     Math.max(0, Math.round(Number(stock) || 0)),
     is_popular ? 1 : 0,
     String(image_url).trim(),
@@ -408,8 +417,8 @@ app.put('/api/products/:id', requireAdminAuth, (req, res) => {
   res.json({ product: updated });
 });
 
-// [ショップ運営管理画面] 商品削除
-app.delete('/api/products/:id', requireAdminAuth, (req, res) => {
+// [管理画面] 商品削除
+app.delete('/api/products/:id', basicAuth, (req, res) => {
   const id = Number(req.params.id);
   const result = db.prepare('DELETE FROM products WHERE id = ?').run(id);
   if (result.changes === 0) {
@@ -424,8 +433,8 @@ app.get('/api/notices', (req, res) => {
   res.json({ notices });
 });
 
-// [ショップ運営管理画面] お知らせ追加
-app.post('/api/notices', requireAdminAuth, (req, res) => {
+// [管理画面] お知らせ追加
+app.post('/api/notices', basicAuth, (req, res) => {
   const { published_date, title, body, is_important = 0 } = req.body;
   if (!title || !String(title).trim() || !body || !String(body).trim()) {
     return res.status(400).json({ error: '件名と本文を入力してください' });
@@ -435,12 +444,16 @@ app.post('/api/notices', requireAdminAuth, (req, res) => {
       ? String(published_date).trim()
       : new Date().toISOString().slice(0, 10).replace(/-/g, '.');
 
-  const importantFlag = is_important ? 1 : 0;
   const info = db
     .prepare(
       'INSERT INTO notices (published_date, title, body, is_important) VALUES (?, ?, ?, ?)',
     )
-    .run(dateStr, String(title).trim(), String(body).trim(), importantFlag);
+    .run(
+      dateStr,
+      String(title).trim(),
+      String(body).trim(),
+      is_important ? 1 : 0,
+    );
 
   const notice = db
     .prepare('SELECT * FROM notices WHERE id = ?')
@@ -448,14 +461,14 @@ app.post('/api/notices', requireAdminAuth, (req, res) => {
   res.status(201).json({ notice });
 });
 
-// [ショップ運営管理画面] お知らせ削除
-app.delete('/api/notices/:id', requireAdminAuth, (req, res) => {
+// [管理画面] お知らせ削除
+app.delete('/api/notices/:id', basicAuth, (req, res) => {
   const id = Number(req.params.id);
   db.prepare('DELETE FROM notices WHERE id = ?').run(id);
   res.json({ ok: true });
 });
 
-// 注文作成 ＋ Stripe Checkout セッション発行
+// 注文作成（決済完了まで在庫を減らさない「決済待ち」注文を作成し、Stripe Checkout へ遷移）
 app.post('/api/orders', async (req, res) => {
   const {
     customer_name,
@@ -472,105 +485,133 @@ app.post('/api/orders', async (req, res) => {
     !Array.isArray(items) ||
     items.length === 0
   ) {
-    return res.status(400).json({
-      error: 'お名前・メールアドレス・お届け先・カート商品を確認してください',
-    });
-  }
-
-  let orderResult;
-  try {
-    const createOrderTx = db.transaction((cartItems) => {
-      let totalAmount = 0;
-      const normalizedItems = [];
-
-      for (const item of cartItems) {
-        const productId = Number(item.productId);
-        const qty = Math.max(1, Math.round(Number(item.qty) || 1));
-        const prod = db
-          .prepare('SELECT * FROM products WHERE id = ?')
-          .get(productId);
-
-        if (!prod) {
-          throw new Error(`商品ID ${productId} が見つかりません`);
-        }
-        if (prod.stock < qty) {
-          throw new Error(
-            `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
-          );
-        }
-
-        db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(
-          qty,
-          productId,
-        );
-
-        totalAmount += prod.price * qty;
-        normalizedItems.push({
-          productId: prod.id,
-          title: prod.title,
-          price: prod.price,
-          qty,
-        });
-      }
-
-      if (totalAmount < 50) {
-        throw new Error('合計金額が50円未満のため決済を完了できません');
-      }
-
-      const info = db
-        .prepare(
-          `
-          INSERT INTO orders (customer_name, customer_email, customer_address, payment_method, total_amount, items_json, status)
-          VALUES (?, ?, ?, ?, ?, ?, '新規注文')
-        `,
-        )
-        .run(
-          String(customer_name).trim(),
-          String(customer_email).trim(),
-          String(customer_address).trim(),
-          String(payment_method || 'クレジットカード').trim(),
-          totalAmount,
-          JSON.stringify(normalizedItems),
-        );
-
-      return { id: info.lastInsertRowid, totalAmount, items: normalizedItems };
-    });
-
-    orderResult = createOrderTx(items);
-  } catch (err) {
     return res
       .status(400)
-      .json({ error: err.message || '注文処理に失敗しました' });
-  }
-
-  if (!STRIPE_SECRET_KEY) {
-    return res.status(201).json({ order: orderResult, checkoutUrl: null });
+      .json({
+        error: 'お名前・メールアドレス・お届け先・カート商品を確認してください',
+      });
   }
 
   try {
+    let totalAmount = 0;
+    const normalizedItems = [];
+
+    for (const item of items) {
+      const productId = Number(item.productId);
+      const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+      const prod = db
+        .prepare('SELECT * FROM products WHERE id = ?')
+        .get(productId);
+
+      if (!prod) {
+        return res
+          .status(400)
+          .json({ error: `商品ID ${productId} が見つかりません` });
+      }
+      if (Number(prod.stock) < qty) {
+        return res
+          .status(400)
+          .json({
+            error: `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
+          });
+      }
+
+      totalAmount += Number(prod.price) * qty;
+      normalizedItems.push({
+        productId: prod.id,
+        title: prod.title,
+        price: Number(prod.price),
+        qty,
+      });
+    }
+
+    const info = db
+      .prepare(
+        `
+        INSERT INTO orders (
+          customer_name, customer_email, customer_address, payment_method,
+          total_amount, items_json, status, stock_deducted
+        )
+        VALUES (?, ?, ?, ?, ?, ?, '決済待ち', 0)
+      `,
+      )
+      .run(
+        String(customer_name).trim(),
+        String(customer_email).trim(),
+        String(customer_address).trim(),
+        String(payment_method || 'クレジットカード').trim(),
+        totalAmount,
+        JSON.stringify(normalizedItems),
+      );
+
+    const orderId = Number(info.lastInsertRowid);
     const baseUrl = getBaseUrl(req);
     const session = await createStripeCheckoutSession({
-      secretKey: STRIPE_SECRET_KEY,
-      orderId: orderResult.id,
+      orderId,
+      items: normalizedItems,
       customerEmail: customer_email,
-      items: orderResult.items,
-      successUrl: `${baseUrl}/?checkout=success&order_id=${orderResult.id}#sec-cart-page`,
-      cancelUrl: `${baseUrl}/?checkout=cancel&order_id=${orderResult.id}#sec-cart-page`,
+      baseUrl,
     });
 
-    return res.status(201).json({
-      order: orderResult,
+    db.prepare('UPDATE orders SET stripe_session_id = ? WHERE id = ?').run(
+      session.id,
+      orderId,
+    );
+
+    res.status(201).json({
+      order: {
+        id: orderId,
+        totalAmount,
+        items: normalizedItems,
+        status: '決済待ち',
+      },
       checkoutUrl: session.url,
     });
   } catch (err) {
-    return res.status(502).json({
-      error: err.message || 'Stripe決済画面への遷移準備に失敗しました',
-    });
+    res.status(400).json({ error: err.message || '注文処理に失敗しました' });
   }
 });
 
-// [ショップ運営管理画面] 注文一覧取得
-app.get('/api/orders', requireAdminAuth, (req, res) => {
+// Stripe 決済完了確認（支払い済みが確認できた注文のみ在庫を減算）
+app.post('/api/orders/confirm-checkout', async (req, res) => {
+  const orderId = Number(req.body?.order_id);
+  const sessionId = String(req.body?.session_id || '').trim();
+
+  if (!Number.isInteger(orderId) || orderId <= 0 || !sessionId) {
+    return res
+      .status(400)
+      .json({ error: '注文情報または決済セッションが不足しています' });
+  }
+
+  try {
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (!order) {
+      return res.status(404).json({ error: '注文が見つかりません' });
+    }
+
+    if (Number(order.stock_deducted) === 1) {
+      return res.json({ ok: true, paid: true, orderId });
+    }
+
+    const session = await fetchStripeCheckoutSession(sessionId);
+    if (session.payment_status !== 'paid') {
+      return res.status(409).json({
+        error: '決済が完了していないため在庫は減算されていません',
+        paid: false,
+      });
+    }
+
+    const result = finalizePaidOrderTx(orderId, session.id);
+    return res.json({ ok: true, paid: true, ...result });
+  } catch (err) {
+    return res
+      .status(400)
+      .json({ error: err.message || '決済完了の確認に失敗しました' });
+  }
+});
+
+// [管理画面] 注文一覧取得
+app.get('/api/orders', basicAuth, (req, res) => {
   const orders = db
     .prepare('SELECT * FROM orders ORDER BY id DESC')
     .all()
@@ -581,8 +622,8 @@ app.get('/api/orders', requireAdminAuth, (req, res) => {
   res.json({ orders });
 });
 
-// [ショップ運営管理画面] 注文ステータス更新
-app.patch('/api/orders/:id', requireAdminAuth, (req, res) => {
+// [管理画面] 注文ステータス更新
+app.patch('/api/orders/:id', basicAuth, (req, res) => {
   const id = Number(req.params.id);
   const { status } = req.body;
   if (!status) {
@@ -595,18 +636,17 @@ app.patch('/api/orders/:id', requireAdminAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// ショップ運営管理画面ルーティング
-app.get('/admin', requireAdminAuth, (req, res) => {
+// ショップ管理画面ルーティング
+app.get('/admin', basicAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
-// ショップデザイン管理画面ルーティング
-app.get('/design', requireAdminAuth, (req, res) => {
+// デザイン管理画面ルーティング
+app.get('/design', basicAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'design.html'));
 });
 
 app.listen(PORT, () => {
   console.log(`ちゃなすとあ サーバー起動中: http://localhost:${PORT}`);
-  console.log(`ショップ運営管理画面: http://localhost:${PORT}/admin`);
-  console.log(`ショップデザイン管理画面: http://localhost:${PORT}/design`);
+  console.log(`ショップ管理画面: http://localhost:${PORT}/admin`);
 });
