@@ -595,25 +595,66 @@
     });
   }
 
-  function handleCheckoutQueryStatus() {
+  async function refreshProductsOnly() {
+    const prodRes = await fetch('/api/products');
+    const prodData = await prodRes.json();
+    allProducts = prodData.products || [];
+    renderHomeLists();
+    applyAllFilters();
+  }
+
+  async function handleCheckoutQueryStatus() {
     const params = new URLSearchParams(window.location.search);
     const status = params.get('checkout');
     const orderId = params.get('order_id');
+    const sessionId = params.get('session_id');
     const feedback = document.getElementById('order-feedback');
-    if (!status || !feedback) return;
+    if (!status) return;
 
-    if (status === 'success') {
-      cart = [];
-      saveCart();
-      feedback.style.color = 'var(--accent-deep)';
-      feedback.textContent = orderId
-        ? `決済手続きが完了しました！（注文番号: #${orderId}）`
-        : '決済手続きが完了しました！';
-    } else if (status === 'cancel') {
-      feedback.style.color = '#a13838';
-      feedback.textContent = orderId
-        ? `決済がキャンセルされました（注文番号: #${orderId}）。`
-        : '決済がキャンセルされました。';
+    if (status === 'success' && orderId && sessionId) {
+      try {
+        const res = await fetch('/api/orders/confirm-checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            order_id: Number(orderId),
+            session_id: sessionId,
+          }),
+        });
+        const data = await res.json();
+
+        if (res.ok && data.paid) {
+          cart = [];
+          saveCart();
+          await refreshProductsOnly();
+          if (feedback) {
+            feedback.style.color = 'var(--accent-deep)';
+            feedback.textContent = `お支払いが完了し、ご注文が確定しました！（注文番号: #${orderId}）`;
+          }
+        } else if (feedback) {
+          feedback.style.color = '#a13838';
+          feedback.textContent =
+            data.error ||
+            'お支払いの完了を確認できませんでした。在庫は減算されていません。';
+        }
+      } catch (_) {
+        if (feedback) {
+          feedback.style.color = '#a13838';
+          feedback.textContent = '決済完了の確認中に通信エラーが発生しました。';
+        }
+      }
+      return;
+    }
+
+    if (status === 'cancel') {
+      // キャンセル時はカートを残す
+      renderCartPage();
+      if (feedback) {
+        feedback.style.color = '#a13838';
+        feedback.textContent = orderId
+          ? `決済がキャンセルされました（注文番号: #${orderId}）。カートの内容は保持されています。`
+          : '決済がキャンセルされました。カートの内容は保持されています。';
+      }
     }
   }
 
@@ -679,7 +720,7 @@
       renderNoticeDetail(activeNoticeId);
     }
 
-    handleCheckoutQueryStatus();
+    await handleCheckoutQueryStatus();
     updateScrollTopButton();
   }
 
@@ -798,9 +839,7 @@
         }
 
         if (data.checkoutUrl) {
-          cart = [];
-          saveCart();
-          checkoutForm.reset();
+          // 遷移時点ではカートを消さず、キャンセルで戻ったときも残せるようにする
           if (feedback) {
             feedback.style.color = 'var(--accent-deep)';
             feedback.textContent = 'Stripeの決済画面へ移動しています…';
