@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ちゃなすとあ</title>
+    <link rel="stylesheet" href="/css/style.css" />
+  </head>
+  <body id="top">
+    <header id="chana-site-header" class="chana-header">
+      <div class="chana-header__inner">
+        <div class="chana-drawer-wrap">
+          <input
+            type="checkbox"
+            id="chana-drawer-toggle"
+            class="chana-drawer-toggle"
+            aria-hidden="true"
+          />
+          <label
+            for="chana-drawer-toggle"
+            class="chana-burger-btn"
+            aria-label="メニューを開く"
+          >
+            <span class="chana-burger-line"></span>
+            <span class="chana-burger-line"></span>
+            <span class="chana-burger-line"></span>
+          </label>
+
+          <div id="chana-drawer-menu" class="chana-drawer-panel">
+            <nav aria-label="サイト内メニュー">
+              <ul class="chana-drawer-list">
+                <li>
+                  <a href="#sec-cart-page" class="chana-drawer-cart-link">
+                    <span>カート</span>
+                    <span class="chana-drawer-cart-link__right">
+                      <svg
+                        id="drawer-cart-svg"
+                        class="chana-cart-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.1"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <circle cx="9" cy="20" r="1.5"></circle>
+                        <circle cx="18" cy="20" r="1.5"></circle>
+                        <path
+                          d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"
+                        ></path>
+                      </svg>
+                      <span id="drawer-cart-count" class="chana-cart-qty-num"
+                        >0</span
+                      >
+                    </span>
+                  </a>
+                </li>
+                <li><a href="#top">ホーム</a></li>
+                <li><a href="#sec-new-items">新着商品</a></li>
+                <li><a href="#sec-popular-page">人気商品</a></li>
+                <li><a href="#sec-all-items">全ての商品</a></li>
+                <li><a href="#sec-notice-page">お知らせ一覧</a></li>
+                <li><a href="#sec-info">ショップ情報</a></li>
+                <li class="chana-drawer-divider" role="separator"></li>
+                <li class="chana-drawer-sns">
+                  <span class="chana-drawer-sns__label">SNSアカウント</span>
+                  <ul class="chana-sns-links">
+                    <li>
+                      <a
+                        href="https://www.youtube.com/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >YouTube</a
+                      >
+                    </li>
+                    <li>
+                      <a
+                        href="https://www.instagram.com/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >Instagram</a
+                      >
+                    </li>
+                  </ul>
+                </li>
+              </ul>
+            </nav>
+          </div>
+        </div>
+
+        <a id="chana-site-logo" class="chana-logo" href="#top">ちゃなすとあ</a>
+
+        <div class="chana-header-menu">
+          <a
+            href="#sec-cart-page"
+            id="header-cart-link"
+            class="chana-header-cart-link"
+            aria-label="カート"
+          >
+            <svg
+              id="header-cart-svg"
+              class="chana-cart-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="9" cy="20" r="1.5"></circle>
+              <circle cx="18" cy="20" r="1.5"></circle>
+              <path
+                d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"
+              ></path>
+            </svg>
+            <span id="header-cart-count" class="chana-cart-qty-num">0</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="chana-main">
+      <div class="chana-top-banner">
+        <img
+          id="chana-banner-img"
+          class="chana-top-banner__img"
+          src="https://placehold.co/1400x500/F3E8DA/7A4E34?text=Chana+Store+%7C+Cafe+Stickers"
+          alt="ちゃなすとあ - 手描きオリジナルステッカー＆雑貨"
+        />
+        <div class="chana-top-banner__overlay">
+          <h2 id="chana-banner-text" class="chana-top-banner__text">
+            ほっとひと息つくカフェ時間と、手描きのぬくもり。
+          </h2>
+        </div>
+      </div>
+
+      <section class="chana-hero" aria-label="商品検索とご利用案内">
+        <div class="chana-hero__search">
+          <form id="chana-search-form" class="chana-search-form">
+            <input
+              id="chana-search-input"
+              class="chana-search-input"
+              type="search"
+              name="q"
+              placeholder="商品名・タグ・キーワードでさがす"
+              aria-label="商品を検索"
+            />
+            <button class="chana-search-btn" type="submit" aria-label="検索">
+              <svg
+                id="chana-search-svg"
+                class="chana-search-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7"></circle>
+                <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+              </svg>
+            </button>
+          </form>
+
+          <div class="chana-quick-cat">
+            <span class="chana-quick-cat__label">カテゴリからさがす</span>
+            <ul id="chana-quick-cat-list" class="chana-cat-pills"></ul>
+          </div>
+
+          <div class="chana-quick-cat">
+            <span class="chana-quick-cat__label">タグからさがす</span>
+            <ul id="chana-quick-tag-list" class="chana-cat-pills"></ul>
+          </div>
+        </div>
+
+        <div class="chana-first-guide-box">
+          <a class="chana-guide-cta-btn" href="#sec-guide-page">
+            初めてご利用される方へ
+          </a>
+        </div>
+      </section>
+
+      <!-- カート画面（CSS :target で表示切り替え） -->
+      <section id="sec-cart-page" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">SHOPPING CART</span>
+            <h1 class="chana-section__title">ショッピングカート</h1>
+          </div>
+          <a class="chana-sub-btn" href="#sec-all-items"
+            >ほかのアイテムをみる</a
+          >
+        </div>
+
+        <div class="chana-page-box">
+          <div id="cart-items-container"></div>
+          <p
+            id="cart-total-text"
+            style="
+              font-weight: 700;
+              font-size: 18px;
+              color: var(--accent-deep);
+              margin: 16px 0;
+            "
+          >
+            合計：¥0
+          </p>
+
+          <form
+            id="checkout-form"
+            style="
+              display: grid;
+              gap: 10px;
+              border-top: 1px dashed var(--line-soft);
+              padding-top: 16px;
+            "
+          >
+            <div style="font-weight: 700; font-size: 15px">ご注文手続き</div>
+            <input
+              class="chana-form-input"
+              type="text"
+              name="customer_name"
+              placeholder="お名前 *"
+              required
+            />
+            <input
+              class="chana-form-input"
+              type="email"
+              name="customer_email"
+              placeholder="メールアドレス *"
+              required
+            />
+            <input
+              class="chana-form-input"
+              type="text"
+              name="customer_address"
+              placeholder="お届け先住所 *"
+              required
+            />
+            <select class="chana-filter-select" name="payment_method">
+              <option value="クレジットカード">クレジットカード</option>
+              <option value="銀行振込">銀行振込</option>
+              <option value="PayPay">PayPay</option>
+            </select>
+            <button
+              type="submit"
+              id="submit-order-btn"
+              class="chana-primary-btn"
+            >
+              注文を確定する
+            </button>
+            <p
+              id="order-feedback"
+              style="margin: 0; font-size: 13px; font-weight: 700"
+            ></p>
+          </form>
+        </div>
+      </section>
+
+      <!-- お知らせ一覧ページ（過去のお知らせ全件・CSS :target で表示） -->
+      <section
+        id="sec-notice-page"
+        class="chana-section chana-subpage-section"
+        aria-labelledby="heading-notice-page"
+      >
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">NEWS ARCHIVE</span>
+            <h1 id="heading-notice-page" class="chana-section__title">
+              お知らせ一覧
+            </h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-info-card">
+          <p style="margin: 0 0 14px; font-size: 13px; color: var(--ink-muted)">
+            お知らせを押下すると詳細ページが表示されます。
+          </p>
+          <ul id="chana-all-notice-list" class="chana-notice-list"></ul>
+        </div>
+      </section>
+
+      <!-- お知らせ詳細ページ（CSS :target で表示） -->
+      <section
+        id="sec-notice-detail"
+        class="chana-section chana-subpage-section"
+        aria-labelledby="heading-notice-detail"
+      >
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">NEWS DETAIL</span>
+            <h1 id="heading-notice-detail" class="chana-section__title">
+              お知らせ詳細
+            </h1>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <a class="chana-sub-btn" href="#sec-notice-page">お知らせ一覧へ</a>
+            <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+          </div>
+        </div>
+        <article id="chana-notice-detail-box" class="chana-info-card">
+          <p style="color: var(--ink-muted); margin: 0">
+            お知らせを選択してください。
+          </p>
+        </article>
+      </section>
+
+      <!-- サブページ群（CSS :target で表示切り替え） -->
+      <section id="sec-search-page" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">SEARCH &amp; CATEGORY</span>
+            <h1 class="chana-section__title">検索結果・カテゴリ・タグ一覧</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <p
+          id="chana-search-label"
+          style="font-weight: 700; color: var(--accent-deep)"
+        ></p>
+        <ul id="chana-search-grid" class="chana-item-grid"></ul>
+        <div id="chana-search-empty" class="chana-empty-box" hidden>
+          <p>該当する商品は見つかりませんでした。</p>
+        </div>
+      </section>
+
+      <section id="sec-item-detail" class="chana-section chana-subpage-section">
+        <div style="margin-bottom: 14px">
+          <a class="chana-sub-btn" href="#sec-all-items">一覧へ戻る</a>
+        </div>
+        <div id="chana-detail-box" class="chana-item-detail"></div>
+      </section>
+
+      <section id="sec-about-page" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">ABOUT SHOP</span>
+            <h1 class="chana-section__title">お店の紹介</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-about-card">
+          <p
+            style="
+              font-size: 11px;
+              letter-spacing: 0.16em;
+              color: var(--accent-caramel);
+              font-weight: 700;
+            "
+          >
+            HAND-DRAWN &amp; HANDMADE CAFE STICKERS
+          </p>
+          <h2>ほっとひと息つくカフェ時間と、手描きのオリジナルステッカー。</h2>
+          <p style="color: var(--ink-muted); max-width: 600px; margin: 0 auto">
+            「ちゃなすとあ」は、カフェの穏やかなひとときをモチーフにした、手描き・手作りのオリジナルステッカーを中心にお届けするオンラインストアです。
+          </p>
+        </div>
+      </section>
+
+      <section id="sec-guide-page" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">FIRST TIME GUIDE</span>
+            <h1 class="chana-section__title">初めてご利用される方へ</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-policy-grid">
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">サイトの利用方法</h2>
+            <ol style="margin: 0; padding-left: 18px">
+              <li>
+                検索やカテゴリ・タグ、商品一覧からお好みのアイテムをお選びください。
+              </li>
+              <li>商品詳細から数量を選んでカートへ追加してください。</li>
+              <li>
+                カート画面からお届け先を入力してご注文を完了させてください。
+              </li>
+            </ol>
+          </article>
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">お支払い方法について</h2>
+            <ul class="chana-pay-badges">
+              <li>クレジットカード</li>
+              <li>コンビニ決済・Pay-easy</li>
+              <li>銀行振込</li>
+              <li>PayPay</li>
+            </ul>
+          </article>
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">配送ポリシー</h2>
+            <p style="margin: 0">
+              ご注文確定後、通常【3〜7営業日】以内に発送いたします。
+            </p>
+          </article>
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">返金・返品について</h2>
+            <p style="margin: 0">
+              手描き・手作り特性上、お客様都合の返品はご遠慮ください。破損・誤送は到着後【7日】以内にご連絡ください。
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="sec-policy" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">POLICIES</span>
+            <h1 class="chana-section__title">お支払い方法・各種ポリシー</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-policy-grid">
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">配送ポリシー</h2>
+            <p style="margin: 0">
+              通常【3〜7営業日】以内に発送いたします（予約・受注生産品を除く）。
+            </p>
+          </article>
+          <article class="chana-policy-card">
+            <h2 class="chana-policy-card__title">返金・返品ポリシー</h2>
+            <p style="margin: 0">
+              万が一の破損・汚損・誤送は商品到着後【7日】以内にご連絡ください。
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="sec-terms-page" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">TERMS OF SERVICE</span>
+            <h1 class="chana-section__title">利用規約</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-policy-card">
+          <p style="margin: 0">
+            掲載されているイラスト・写真・文章の無断転載および商用利用を禁止します。手描き制作のため個体差が生じる場合があります。
+          </p>
+        </div>
+      </section>
+
+      <section
+        id="sec-contact-page"
+        class="chana-section chana-subpage-section"
+      >
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">CONTACT</span>
+            <h1 class="chana-section__title">お問い合わせ</h1>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <div class="chana-page-box">
+          <p>営業時間：10:00〜18:00（通常2〜3営業日以内に返信いたします）</p>
+        </div>
+      </section>
+
+      <section
+        id="sec-popular-page"
+        class="chana-section chana-subpage-section"
+      >
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">POPULAR ITEM</span>
+            <h2 class="chana-section__title">人気の商品一覧</h2>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+        <ul id="chana-popular-grid" class="chana-item-grid"></ul>
+      </section>
+
+      <section id="sec-all-items" class="chana-section chana-subpage-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">ALL ITEMS &amp; FILTER</span>
+            <h2 class="chana-section__title">すべての商品・フィルター</h2>
+          </div>
+          <a class="chana-sub-btn" href="#top">ホームへ戻る</a>
+        </div>
+
+        <div class="chana-filter-bar">
+          <div class="chana-filter-row">
+            <input
+              id="chana-filter-keyword"
+              class="chana-filter-input"
+              type="search"
+              placeholder="キーワード・タグで絞り込む"
+            />
+            <select id="chana-filter-sort" class="chana-filter-select">
+              <option value="default">おすすめ順（登録順）</option>
+              <option value="price-asc">価格が安い順</option>
+              <option value="price-desc">価格が高い順</option>
+            </select>
+          </div>
+          <div class="chana-filter-bottom">
+            <label class="chana-stock-check">
+              <input id="chana-filter-instock" type="checkbox" />
+              <span>在庫ありのみ表示</span>
+            </label>
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span id="chana-filter-count" class="chana-filter-count"></span>
+              <button
+                id="chana-filter-reset"
+                class="chana-reset-btn"
+                type="button"
+              >
+                リセット
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <ul id="chana-all-grid" class="chana-item-grid"></ul>
+        <div id="chana-filter-empty" class="chana-empty-box" hidden>
+          <p>条件に一致する商品は見つかりませんでした。</p>
+        </div>
+      </section>
+
+      <!-- トップ表示セクション -->
+      <section id="sec-new-items" class="chana-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">NEW ITEM</span>
+            <h2 class="chana-section__title">新着商品</h2>
+          </div>
+          <a class="chana-sub-btn" href="#sec-all-items">全ての商品を見る</a>
+        </div>
+        <ul
+          id="chana-new-grid"
+          class="chana-item-grid chana-item-grid--scroll"
+        ></ul>
+      </section>
+
+      <section id="sec-popular-items" class="chana-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">POPULAR ITEM</span>
+            <h2 class="chana-section__title">人気の商品</h2>
+          </div>
+          <a class="chana-sub-btn" href="#sec-popular-page"
+            >人気の商品一覧ページへ</a
+          >
+        </div>
+        <ul
+          id="chana-top-popular-grid"
+          class="chana-item-grid chana-item-grid--scroll"
+        ></ul>
+      </section>
+
+      <section id="sec-notice" class="chana-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">NEWS</span>
+            <h2 class="chana-section__title">お知らせ</h2>
+          </div>
+          <a class="chana-sub-btn" href="#sec-notice-page">お知らせ一覧へ</a>
+        </div>
+        <div class="chana-info-card">
+          <ul id="chana-notice-list" class="chana-notice-list"></ul>
+        </div>
+      </section>
+
+      <section id="sec-info" class="chana-section">
+        <div class="chana-section__head">
+          <div>
+            <span class="chana-section__en">SHOP INFORMATION</span>
+            <h2 class="chana-section__title">ショップ情報</h2>
+          </div>
+        </div>
+        <div class="chana-info-card">
+          <dl class="chana-meta-list">
+            <div>
+              <dt>お店について</dt>
+              <dd><a href="#sec-about-page">お店の紹介ページを見る</a></dd>
+            </div>
+            <div>
+              <dt>SNSアカウント</dt>
+              <dd>
+                <ul class="chana-sns-links">
+                  <li>
+                    <a
+                      href="https://www.youtube.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >YouTube</a
+                    >
+                  </li>
+                  <li>
+                    <a
+                      href="https://www.instagram.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >Instagram</a
+                    >
+                  </li>
+                </ul>
+              </dd>
+            </div>
+            <div>
+              <dt>営業時間</dt>
+              <dd>10:00〜18:00（年中無休）</dd>
+            </div>
+            <div>
+              <dt>お問い合わせ</dt>
+              <dd><a href="#sec-contact-page">お問い合わせ案内はこちら</a></dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <!-- カート追加時ポップアップ（「ほかのアイテムをみる」／「カートをみる」） -->
+    <div
+      id="chana-added-popup"
+      class="chana-popup"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="chana-added-title"
+      hidden
+    >
+      <div class="chana-popup__backdrop" id="chana-popup-backdrop"></div>
+      <div class="chana-popup__card">
+        <h2 id="chana-added-title" style="margin: 0 0 8px; font-size: 17px">
+          カートに追加しました
+        </h2>
+        <p
+          id="chana-added-desc"
+          style="margin: 0; font-size: 13px; color: var(--ink-muted)"
+        >
+          商品をカートに入れました。次はどうしますか？
+        </p>
+        <div class="chana-popup__actions">
+          <button
+            type="button"
+            id="btn-browse-more"
+            class="chana-popup__btn-sub"
+          >
+            ほかのアイテムをみる
+          </button>
+          <button
+            type="button"
+            id="btn-view-cart"
+            class="chana-popup__btn-main"
+          >
+            カートをみる
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <a href="#top" class="chana-scroll-top-btn" aria-label="ページ上部へ戻る"
+      >TOPへ▲</a
+    >
+
+    <footer class="chana-footer">
+      <ul class="chana-footer-links">
+        <li><a href="#sec-about-page">お店の紹介</a></li>
+        <li><a href="#sec-guide-page">初めてご利用される方へ</a></li>
+        <li><a href="#sec-terms-page">利用規約</a></li>
+        <li><a href="#sec-policy">お支払い・各種ポリシー</a></li>
+        <li><a href="#sec-info">ショップ情報</a></li>
+      </ul>
+      <p>&copy; ちゃなすとあ</p>
+    </footer>
+
+    <script src="/js/store.js"></script>
+  </body>
+</html>
