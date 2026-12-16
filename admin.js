@@ -1,0 +1,511 @@
+(function () {
+  let productsCache = [];
+  let currentFilteredOrders = [];
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatYen(n) {
+    return '¥' + Number(n || 0).toLocaleString('ja-JP');
+  }
+
+  function parseOrderDate(createdAt) {
+    if (!createdAt) return null;
+    const normalized = String(createdAt).includes('T')
+      ? String(createdAt)
+      : String(createdAt).replace(' ', 'T');
+    const d = new Date(normalized);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function formatDateShort(createdAt) {
+    const d = parseOrderDate(createdAt);
+    if (!d) return String(createdAt || '');
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${yyyy}/${mm}/${dd} ${hh}:${min}`;
+  }
+
+  function getOrderShippingMeta(order) {
+    const status = order.status || '';
+    if (status === '発送済') {
+      return {
+        elapsedText: '発送完了',
+        days: 0,
+        priorityLabel: '完了',
+        badgeBg: '#e8f3ec',
+        badgeColor: '#25603b',
+      };
+    }
+    if (status === 'キャンセル') {
+      return {
+        elapsedText: '-',
+        days: 0,
+        priorityLabel: '対象外',
+        badgeBg: '#efefef',
+        badgeColor: '#666666',
+      };
+    }
+
+    const created = parseOrderDate(order.created_at);
+    const days = created
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - created.getTime()) / (1000 * 60 * 60 * 24)),
+        )
+      : 0;
+
+    let priorityLabel = '通常';
+    let badgeBg = '#f5efe6';
+    let badgeColor = '#6b4f3b';
+
+    if (days >= 3) {
+      priorityLabel = '高（急ぎ）';
+      badgeBg = '#fde8e8';
+      badgeColor = '#a12626';
+    } else if (days >= 2) {
+      priorityLabel = '中（注意）';
+      badgeBg = '#fff4db';
+      badgeColor = '#8a5a00';
+    }
+
+    return {
+      elapsedText: `経過 ${days} 日`,
+      days,
+      priorityLabel,
+      badgeBg,
+      badgeColor,
+    };
+  }
+
+  function escapeCsvCell(val) {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function exportOrdersCsv(orders) {
+    const headers = [
+      '注文番号',
+      '注文日時',
+      '経過日数',
+      '優先度',
+      '購入者名',
+      '電話番号',
+      'メールアドレス',
+      'お届け先',
+      '注文内容',
+      '合計金額',
+      '決済方法',
+      'ステータス',
+    ];
+
+    const rows = orders.map((o) => {
+      const meta = getOrderShippingMeta(o);
+      const itemsText = (o.items || [])
+        .map((i) => `${i.title}×${i.qty}`)
+        .join(' / ');
+      return [
+        o.order_number || `#${o.id}`,
+        o.created_at || '',
+        meta.elapsedText,
+        meta.priorityLabel,
+        o.customer_name || '',
+        o.customer_phone || '',
+        o.customer_email || '',
+        o.customer_address || '',
+        itemsText,
+        Number(o.total_amount || 0),
+        o.payment_method || '',
+        o.status || '',
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+
+    const bom = '\uFEFF';
+    const csvContent =
+      bom + [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    link.href = url;
+    link.download = `chana-orders-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function exportOrdersPdf(orders) {
+    const rowsHtml = orders
+      .map((o) => {
+        const meta = getOrderShippingMeta(o);
+        const itemsText = (o.items || [])
+          .map((i) => `${escapeHtml(i.title)}×${escapeHtml(i.qty)}`)
+          .join('<br>');
+        return `
+          <tr>
+            <td><strong>${escapeHtml(o.order_number || `#${o.id}`)}</strong></td>
+            <td>${escapeHtml(formatDateShort(o.created_at))}<br><small>${escapeHtml(meta.elapsedText)}</small></td>
+            <td>${escapeHtml(meta.priorityLabel)}</td>
+            <td>
+              <strong>${escapeHtml(o.customer_name || '')}</strong><br>
+              <small>TEL: ${escapeHtml(o.customer_phone || '-')}</small><br>
+              <small>${escapeHtml(o.customer_email || '')}</small>
+            </td>
+            <td>${itemsText}</td>
+            <td style="text-align:right;">${formatYen(o.total_amount)}</td>
+            <td>${escapeHtml(o.payment_method || '')}</td>
+            <td>${escapeHtml(o.status || '')}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const printWin = window.open('', '_blank', 'width=960,height=700');
+    if (!printWin) {
+      alert(
+        'ポップアップがブロックされました。ブラウザのポップアップ許可後に再度お試しください。',
+      );
+      return;
+    }
+
+    const generatedAt = new Date().toLocaleString('ja-JP');
+    const openScriptTag = '<scr' + 'ipt>';
+    const closeScriptTag = '</scr' + 'ipt>';
+
+    const htmlDoc =
+      '<!doctype html>' +
+      '<html lang="ja">' +
+      '<head>' +
+      '<meta charset="utf-8">' +
+      '<title>注文一覧レポート（ちゃなすとあ）</title>' +
+      '<style>' +
+      'body { font-family: sans-serif; margin: 24px; color: #2b211b; }' +
+      'h1 { font-size: 18px; margin: 0 0 6px; }' +
+      '.meta { font-size: 12px; color: #666; margin-bottom: 14px; }' +
+      'table { width: 100%; border-collapse: collapse; font-size: 11px; }' +
+      'th, td { border: 1px solid #ccc; padding: 6px 8px; vertical-align: top; text-align: left; }' +
+      'th { background: #f5efe6; }' +
+      '@media print { body { margin: 8mm; } }' +
+      '</style>' +
+      '</head>' +
+      '<body>' +
+      '<h1>ちゃなすとあ 注文一覧</h1>' +
+      `<div class="meta">出力日時: ${escapeHtml(generatedAt)} / 件数: ${orders.length}件（PDFとして保存を選択して出力してください）</div>` +
+      '<table>' +
+      '<thead>' +
+      '<tr>' +
+      '<th>注文番号</th>' +
+      '<th>注文日 / 経過</th>' +
+      '<th>優先度</th>' +
+      '<th>購入者・連絡先</th>' +
+      '<th>注文内容</th>' +
+      '<th>合計</th>' +
+      '<th>決済</th>' +
+      '<th>状態</th>' +
+      '</tr>' +
+      '</thead>' +
+      `<tbody>${rowsHtml}</tbody>` +
+      '</table>' +
+      openScriptTag +
+      'window.onload = function () { window.print(); };' +
+      closeScriptTag +
+      '</body>' +
+      '</html>';
+
+    printWin.document.write(htmlDoc);
+    printWin.document.close();
+  }
+
+  function resetProductForm() {
+    document.getElementById('prod-id').value = '';
+    document.getElementById('product-form').reset();
+    document.getElementById('prod-category').value = 'カフェステッカー';
+    document.getElementById('prod-tags').value = '';
+    document.getElementById('prod-stock').value = '10';
+    document.getElementById('prod-submit-btn').textContent = '商品を保存';
+    document.getElementById('prod-cancel-edit').hidden = true;
+  }
+
+  async function loadProducts() {
+    const res = await fetch('/api/products');
+    const data = await res.json();
+    productsCache = data.products || [];
+
+    const tbody = document.getElementById('admin-products-tbody');
+    tbody.innerHTML = productsCache
+      .map((p) => {
+        const thumbSrc =
+          p.image_url ||
+          `https://placehold.co/120x120/F3E8DA/7A4E34?text=${encodeURIComponent(p.title)}`;
+        return `
+          <tr>
+            <td>#${p.id}</td>
+            <td><img class="admin-thumb" src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(p.title)}"></td>
+            <td><strong>${escapeHtml(p.title)}</strong></td>
+            <td>${escapeHtml(p.category)}</td>
+            <td>${escapeHtml(p.tags || '-')}</td>
+            <td>${formatYen(p.price)}</td>
+            <td>${p.stock}</td>
+            <td>${p.is_popular ? '★人気' : '-'}</td>
+            <td style="display:flex;gap:6px;">
+              <button type="button" class="btn-sm" data-edit-id="${p.id}">編集</button>
+              <button type="button" class="btn-sm btn-sm--danger" data-del-prod-id="${p.id}">削除</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    tbody.querySelectorAll('[data-edit-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = productsCache.find(
+          (item) =>
+            Number(item.id) === Number(btn.getAttribute('data-edit-id')),
+        );
+        if (!p) return;
+        document.getElementById('prod-id').value = p.id;
+        document.getElementById('prod-title').value = p.title;
+        document.getElementById('prod-price').value = p.price;
+        document.getElementById('prod-proper-price').value =
+          p.proper_price ?? '';
+        document.getElementById('prod-category').value = p.category;
+        document.getElementById('prod-tags').value = p.tags || '';
+        document.getElementById('prod-stock').value = p.stock;
+        document.getElementById('prod-image').value = p.image_url || '';
+        document.getElementById('prod-popular').checked = Boolean(p.is_popular);
+        document.getElementById('prod-desc').value = p.description || '';
+        document.getElementById('prod-submit-btn').textContent = '商品を更新';
+        document.getElementById('prod-cancel-edit').hidden = false;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
+    tbody.querySelectorAll('[data-del-prod-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-del-prod-id');
+        if (!confirm('この商品を削除しますか？')) return;
+        await fetch(`/api/products/${id}`, { method: 'DELETE' });
+        await loadProducts();
+      });
+    });
+  }
+
+  async function loadNotices() {
+    const res = await fetch('/api/notices');
+    const data = await res.json();
+    const list = document.getElementById('admin-notices-list');
+    list.innerHTML = (data.notices || [])
+      .map(
+        (n) => `
+          <li style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+            <div>
+              <span class="chana-notice-list__date">${escapeHtml(n.published_date)}</span>
+              ${Number(n.is_important) === 1 ? '<span class="chana-notice-badge--important">重要</span>' : ''}
+              <span class="chana-notice-list__title">${escapeHtml(n.title)}</span>
+              <span class="chana-notice-list__text">${escapeHtml(n.body)}</span>
+            </div>
+            <button type="button" class="btn-sm btn-sm--danger" data-del-notice="${n.id}">削除</button>
+          </li>
+        `,
+      )
+      .join('');
+
+    list.querySelectorAll('[data-del-notice]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await fetch(`/api/notices/${btn.getAttribute('data-del-notice')}`, {
+          method: 'DELETE',
+        });
+        await loadNotices();
+      });
+    });
+  }
+
+  async function loadOrders() {
+    const qEl = document.getElementById('order-search-input');
+    const statusEl = document.getElementById('order-status-filter');
+    const sortEl = document.getElementById('order-sort-select');
+    const summaryEl = document.getElementById('order-summary-text');
+    const tbody = document.getElementById('admin-orders-tbody');
+    if (!tbody) return;
+
+    const params = new URLSearchParams();
+    if (qEl && qEl.value.trim()) params.set('q', qEl.value.trim());
+    if (statusEl && statusEl.value) params.set('status', statusEl.value);
+    if (sortEl && sortEl.value) params.set('sort', sortEl.value);
+
+    const res = await fetch(`/api/orders?${params.toString()}`);
+    const data = await res.json();
+    currentFilteredOrders = data.orders || [];
+
+    if (summaryEl) {
+      const urgentCount = currentFilteredOrders.filter(
+        (o) =>
+          getOrderShippingMeta(o).days >= 3 &&
+          !['発送済', 'キャンセル'].includes(o.status),
+      ).length;
+      summaryEl.textContent = `表示件数：${currentFilteredOrders.length}件${
+        urgentCount > 0 ? `（発送急ぎ：${urgentCount}件）` : ''
+      }`;
+    }
+
+    const statuses = [
+      '新規注文',
+      '支払い待ち',
+      '入金確認済',
+      '発送済',
+      'キャンセル',
+    ];
+
+    tbody.innerHTML = currentFilteredOrders
+      .map((o) => {
+        const itemsText = (o.items || [])
+          .map((i) => `${i.title}×${i.qty}`)
+          .join(', ');
+        const meta = getOrderShippingMeta(o);
+        const options = statuses
+          .map(
+            (st) =>
+              `<option value="${st}" ${o.status === st ? 'selected' : ''}>${st}</option>`,
+          )
+          .join('');
+
+        return `
+          <tr>
+            <td><strong>${escapeHtml(o.order_number || `#${o.id}`)}</strong></td>
+            <td>
+              <div>${escapeHtml(formatDateShort(o.created_at))}</div>
+              <div style="font-size:11px;color:var(--ink-muted);">${escapeHtml(meta.elapsedText)}</div>
+            </td>
+            <td>
+              <span class="admin-priority-badge" style="background:${meta.badgeBg};color:${meta.badgeColor};">
+                ${escapeHtml(meta.priorityLabel)}
+              </span>
+            </td>
+            <td>
+              <div><strong>${escapeHtml(o.customer_name)}</strong></div>
+              <div style="font-size:11px;color:var(--ink-muted);">TEL: ${escapeHtml(o.customer_phone || '-')}</div>
+              <div style="font-size:11px;color:var(--ink-muted);">${escapeHtml(o.customer_email)}</div>
+            </td>
+            <td>${escapeHtml(itemsText)}</td>
+            <td>${formatYen(o.total_amount)}</td>
+            <td>${escapeHtml(o.payment_method)}</td>
+            <td>
+              <select class="chana-filter-select" data-order-status="${o.id}" style="min-height:32px;padding:2px 8px;">
+                ${options}
+              </select>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    tbody.querySelectorAll('[data-order-status]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const id = sel.getAttribute('data-order-status');
+        await fetch(`/api/orders/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: sel.value }),
+        });
+        await loadOrders();
+      });
+    });
+  }
+
+  document
+    .getElementById('product-form')
+    .addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('prod-id').value;
+      const payload = {
+        title: document.getElementById('prod-title').value,
+        price: document.getElementById('prod-price').value,
+        proper_price: document.getElementById('prod-proper-price').value,
+        category: document.getElementById('prod-category').value,
+        tags: document.getElementById('prod-tags').value,
+        stock: document.getElementById('prod-stock').value,
+        image_url: document.getElementById('prod-image').value,
+        is_popular: document.getElementById('prod-popular').checked ? 1 : 0,
+        description: document.getElementById('prod-desc').value,
+      };
+
+      const url = id ? `/api/products/${id}` : '/api/products';
+      const method = id ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || '保存に失敗しました');
+        return;
+      }
+      resetProductForm();
+      await loadProducts();
+    });
+
+  document
+    .getElementById('prod-cancel-edit')
+    .addEventListener('click', resetProductForm);
+
+  document
+    .getElementById('notice-form')
+    .addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const res = await fetch('/api/notices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          published_date: fd.get('published_date'),
+          title: fd.get('title'),
+          body: fd.get('body'),
+          is_important: document.getElementById('notice-important').checked
+            ? 1
+            : 0,
+        }),
+      });
+      if (res.ok) {
+        e.target.reset();
+        await loadNotices();
+      }
+    });
+
+  const searchInput = document.getElementById('order-search-input');
+  const statusFilter = document.getElementById('order-status-filter');
+  const sortSelect = document.getElementById('order-sort-select');
+  const csvBtn = document.getElementById('export-orders-csv-btn');
+  const pdfBtn = document.getElementById('export-orders-pdf-btn');
+
+  if (searchInput) searchInput.addEventListener('input', loadOrders);
+  if (statusFilter) statusFilter.addEventListener('change', loadOrders);
+  if (sortSelect) sortSelect.addEventListener('change', loadOrders);
+  if (csvBtn)
+    csvBtn.addEventListener('click', () =>
+      exportOrdersCsv(currentFilteredOrders),
+    );
+  if (pdfBtn)
+    pdfBtn.addEventListener('click', () =>
+      exportOrdersPdf(currentFilteredOrders),
+    );
+
+  loadProducts();
+  loadNotices();
+  loadOrders();
+})();

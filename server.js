@@ -12,6 +12,23 @@ const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 
+function generateUniqueOrderNumber() {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const existsStmt = db.prepare('SELECT 1 FROM orders WHERE order_number = ?');
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const bytes = crypto.randomBytes(8);
+    let code = 'CH-';
+    for (let i = 0; i < bytes.length; i++) {
+      code += alphabet[bytes[i] % alphabet.length];
+    }
+    if (!existsStmt.get(code)) {
+      return code;
+    }
+  }
+  return `CH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
 // 既存DBに不足カラムがあれば安全に追加
 function ensureOrderColumns() {
   const cols = db
@@ -27,6 +44,31 @@ function ensureOrderColumns() {
     db.exec(
       'ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0',
     );
+  }
+  if (!cols.includes('customer_phone')) {
+    db.exec(
+      "ALTER TABLE orders ADD COLUMN customer_phone TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  if (!cols.includes('order_number')) {
+    db.exec(
+      "ALTER TABLE orders ADD COLUMN order_number TEXT NOT NULL DEFAULT ''",
+    );
+  }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number_unique ON orders(order_number) WHERE order_number != ""',
+  );
+
+  const rowsWithoutNum = db
+    .prepare(
+      "SELECT id FROM orders WHERE order_number = '' OR order_number IS NULL",
+    )
+    .all();
+  const updateNumStmt = db.prepare(
+    'UPDATE orders SET order_number = ? WHERE id = ?',
+  );
+  for (const r of rowsWithoutNum) {
+    updateNumStmt.run(generateUniqueOrderNumber(), r.id);
   }
 }
 ensureOrderColumns();
@@ -75,6 +117,7 @@ function getBaseUrl(req) {
 
 async function createStripeCheckoutSession({
   orderId,
+  orderNumber,
   items,
   customerEmail,
   baseUrl,
@@ -95,6 +138,9 @@ async function createStripeCheckoutSession({
   );
   params.append('client_reference_id', String(orderId));
   params.append('metadata[order_id]', String(orderId));
+  if (orderNumber) {
+    params.append('metadata[order_number]', String(orderNumber));
+  }
   if (customerEmail) {
     params.append('customer_email', String(customerEmail).trim());
   }
@@ -173,6 +219,7 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
       return {
         alreadyFinalized: true,
         orderId: order.id,
+        orderNumber: order.order_number,
         status: order.status,
       };
     }
@@ -214,7 +261,12 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
     `,
     ).run(sessionId || '', sessionId || '', targetOrderId);
 
-    return { alreadyFinalized: false, orderId: order.id, status: '新規注文' };
+    return {
+      alreadyFinalized: false,
+      orderId: order.id,
+      orderNumber: order.order_number,
+      status: '新規注文',
+    };
   });
 
   return tx(orderId, stripeSessionId);
@@ -554,11 +606,12 @@ app.delete('/api/notices/:id', basicAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// 注文作成（決済完了まで在庫を減らさない「決済待ち」注文を作成し、Stripe Checkout へ遷移）
+// 注文作成（決済完了まで在庫を減らさない「支払い待ち」注文を作成し、Stripe Checkout へ遷移）
 app.post('/api/orders', async (req, res) => {
   const {
     customer_name,
     customer_email,
+    customer_phone = '',
     customer_address,
     payment_method,
     items,
@@ -611,19 +664,22 @@ app.post('/api/orders', async (req, res) => {
       });
     }
 
+    const orderNumber = generateUniqueOrderNumber();
     const info = db
       .prepare(
         `
         INSERT INTO orders (
-          customer_name, customer_email, customer_address, payment_method,
-          total_amount, items_json, status, stock_deducted
+          order_number, customer_name, customer_email, customer_phone, customer_address,
+          payment_method, total_amount, items_json, status, stock_deducted
         )
-        VALUES (?, ?, ?, ?, ?, ?, '決済待ち', 0)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '支払い待ち', 0)
       `,
       )
       .run(
+        orderNumber,
         String(customer_name).trim(),
         String(customer_email).trim(),
+        String(customer_phone || '').trim(),
         String(customer_address).trim(),
         String(payment_method || 'クレジットカード').trim(),
         totalAmount,
@@ -634,6 +690,7 @@ app.post('/api/orders', async (req, res) => {
     const baseUrl = getBaseUrl(req);
     const session = await createStripeCheckoutSession({
       orderId,
+      orderNumber,
       items: normalizedItems,
       customerEmail: customer_email,
       baseUrl,
@@ -647,9 +704,10 @@ app.post('/api/orders', async (req, res) => {
     res.status(201).json({
       order: {
         id: orderId,
+        orderNumber,
         totalAmount,
         items: normalizedItems,
-        status: '決済待ち',
+        status: '支払い待ち',
       },
       checkoutUrl: session.url,
     });
@@ -676,7 +734,12 @@ app.post('/api/orders/confirm-checkout', async (req, res) => {
     }
 
     if (Number(order.stock_deducted) === 1) {
-      return res.json({ ok: true, paid: true, orderId });
+      return res.json({
+        ok: true,
+        paid: true,
+        orderId,
+        orderNumber: order.order_number,
+      });
     }
 
     const session = await fetchStripeCheckoutSession(sessionId);
@@ -696,15 +759,49 @@ app.post('/api/orders/confirm-checkout', async (req, res) => {
   }
 });
 
-// [管理画面] 注文一覧取得
+// [管理画面] 注文一覧取得（検索・フィルタ・新規順対応）
 app.get('/api/orders', basicAuth, (req, res) => {
+  const { status = '', q = '', sort = 'newest' } = req.query;
+  const conditions = [];
+  const params = [];
+
+  if (status && status !== 'all' && status !== 'すべて') {
+    conditions.push('status = ?');
+    params.push(String(status).trim());
+  }
+
+  if (q && String(q).trim()) {
+    const like = `%${String(q).trim()}%`;
+    conditions.push(`(
+      order_number LIKE ?
+      OR CAST(id AS TEXT) LIKE ?
+      OR customer_name LIKE ?
+      OR customer_phone LIKE ?
+      OR customer_email LIKE ?
+      OR items_json LIKE ?
+    )`);
+    params.push(like, like, like, like, like, like);
+  }
+
+  const orderBySql =
+    sort === 'oldest'
+      ? 'ORDER BY datetime(created_at) ASC, id ASC'
+      : sort === 'priority'
+        ? `ORDER BY CASE WHEN status IN ('発送済', 'キャンセル') THEN 1 ELSE 0 END ASC, datetime(created_at) ASC, id ASC`
+        : 'ORDER BY datetime(created_at) DESC, id DESC';
+
+  const whereSql =
+    conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const orders = db
-    .prepare('SELECT * FROM orders ORDER BY id DESC')
-    .all()
+    .prepare(`SELECT * FROM orders ${whereSql} ${orderBySql}`)
+    .all(...params)
     .map((row) => ({
       ...row,
+      order_number: row.order_number || `CH-${String(row.id).padStart(6, '0')}`,
+      customer_phone: row.customer_phone || '',
       items: JSON.parse(row.items_json || '[]'),
     }));
+
   res.json({ orders });
 });
 
