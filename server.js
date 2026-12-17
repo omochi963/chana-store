@@ -56,7 +56,7 @@ function ensureOrderColumns() {
     );
   }
   db.exec(
-    'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number_unique ON orders(order_number) WHERE order_number != ""',
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number_unique ON orders(order_number) WHERE order_number <> ''",
   );
 
   const rowsWithoutNum = db
