@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
@@ -331,7 +332,7 @@ app.post(
   },
 );
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 function basicAuth(req, res, next) {
@@ -365,6 +366,40 @@ function basicAuth(req, res, next) {
 
   return next();
 }
+
+// [管理画面] 画像アップロード（ロゴ・ヘッダー・バナー用）
+const uploadsDir = path.join(__dirname, 'public', 'uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+
+app.post('/api/upload', basicAuth, (req, res) => {
+  const { filename = 'upload.png', dataUrl = '' } = req.body || {};
+  const match = String(dataUrl).match(
+    /^data:image\/(png|jpe?g|gif|webp);base64,(.+)$/i,
+  );
+  if (!match) {
+    return res
+      .status(400)
+      .json({ error: '対応していない画像形式です（PNG/JPG/GIF/WebP）' });
+  }
+
+  const ext =
+    match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+  const baseName =
+    path
+      .basename(String(filename), path.extname(String(filename)))
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 32) || 'img';
+  const savedName = `${Date.now()}-${baseName}.${ext}`;
+  const outPath = path.join(uploadsDir, savedName);
+
+  try {
+    fs.writeFileSync(outPath, Buffer.from(match[2], 'base64'));
+    return res.json({ url: `/uploads/${savedName}` });
+  } catch (err) {
+    console.error('Upload error:', err);
+    return res.status(500).json({ error: '画像の保存に失敗しました' });
+  }
+});
 
 // サイト設定取得
 app.get('/api/settings', (req, res) => {
