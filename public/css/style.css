@@ -31,7 +31,7 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
 }
 
 body {
@@ -1288,7 +1288,7 @@ body:has(.chana-subpage-section:target) #sec-info {
 
 .admin-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1318,7 +1318,7 @@ body:has(.chana-subpage-section:target) #sec-info {
 
 .admin-preview-header {
   width: 100%;
-  max-width: 420px;
+  max-width: 100%;
   height: 76px;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
@@ -1327,7 +1327,7 @@ body:has(.chana-subpage-section:target) #sec-info {
 
 .admin-preview-banner {
   width: 100%;
-  max-width: 420px;
+  max-width: 100%;
   height: 120px;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
@@ -1336,7 +1336,7 @@ body:has(.chana-subpage-section:target) #sec-info {
 
 .design-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
