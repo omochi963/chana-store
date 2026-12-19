@@ -241,6 +241,38 @@
     document.getElementById('prod-cancel-edit').hidden = true;
   }
 
+  async function saveInlineTaxonomy(productId, category, tags) {
+    const prod = productsCache.find(
+      (item) => Number(item.id) === Number(productId),
+    );
+    if (!prod) return;
+
+    const payload = {
+      title: prod.title,
+      price: prod.price,
+      proper_price: prod.proper_price ?? '',
+      category: String(category || '未分類').trim(),
+      tags: String(tags || '').trim(),
+      stock: prod.stock,
+      image_url: prod.image_url || '',
+      is_popular: prod.is_popular ? 1 : 0,
+      description: prod.description || '',
+    };
+
+    const res = await fetch(`/api/products/${productId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'カテゴリ・タグの保存に失敗しました');
+      return;
+    }
+
+    await Promise.all([loadProducts(), loadTaxonomies()]);
+  }
+
   async function loadProducts() {
     const res = await fetch('/api/products');
     const data = await res.json();
@@ -253,16 +285,37 @@
           p.image_url ||
           `https://placehold.co/120x120/F3E8DA/7A4E34?text=${encodeURIComponent(p.title)}`;
         return `
-          <tr>
+          <tr data-prod-row="${p.id}">
             <td>#${p.id}</td>
             <td><img class="admin-thumb" src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(p.title)}"></td>
             <td><strong>${escapeHtml(p.title)}</strong></td>
-            <td>${escapeHtml(p.category)}</td>
-            <td>${escapeHtml(p.tags || '-')}</td>
+            <td>
+              <input
+                type="text"
+                class="admin-inline-input"
+                list="category-suggestions"
+                data-inline-cat="${p.id}"
+                value="${escapeHtml(p.category || '')}"
+                aria-label="カテゴリ編集"
+              >
+            </td>
+            <td>
+              <input
+                type="text"
+                class="admin-inline-input"
+                data-inline-tags="${p.id}"
+                value="${escapeHtml(p.tags || '')}"
+                placeholder="例：ラテ, 新作"
+                aria-label="タグ編集"
+              >
+              <div class="admin-inline-actions">
+                <button type="button" class="btn-sm btn-sm--primary" data-save-inline="${p.id}">反映</button>
+              </div>
+            </td>
             <td>${formatYen(p.price)}</td>
             <td>${p.stock}</td>
             <td>${p.is_popular ? '★人気' : '-'}</td>
-            <td style="display:flex;gap:6px;">
+            <td style="display:flex;gap:6px;flex-wrap:wrap;">
               <button type="button" class="btn-sm" data-edit-id="${p.id}">編集</button>
               <button type="button" class="btn-sm btn-sm--danger" data-del-prod-id="${p.id}">削除</button>
             </td>
@@ -270,6 +323,45 @@
         `;
       })
       .join('');
+
+    tbody.querySelectorAll('[data-save-inline]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.getAttribute('data-save-inline'));
+        const catInput = tbody.querySelector(`[data-inline-cat="${id}"]`);
+        const tagsInput = tbody.querySelector(`[data-inline-tags="${id}"]`);
+        btn.disabled = true;
+        try {
+          await saveInlineTaxonomy(
+            id,
+            catInput ? catInput.value : '',
+            tagsInput ? tagsInput.value : '',
+          );
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    tbody
+      .querySelectorAll('[data-inline-cat], [data-inline-tags]')
+      .forEach((input) => {
+        input.addEventListener('keydown', async (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const id = Number(
+              input.getAttribute('data-inline-cat') ||
+                input.getAttribute('data-inline-tags'),
+            );
+            const catInput = tbody.querySelector(`[data-inline-cat="${id}"]`);
+            const tagsInput = tbody.querySelector(`[data-inline-tags="${id}"]`);
+            await saveInlineTaxonomy(
+              id,
+              catInput ? catInput.value : '',
+              tagsInput ? tagsInput.value : '',
+            );
+          }
+        });
+      });
 
     tbody.querySelectorAll('[data-edit-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -300,9 +392,123 @@
         const id = btn.getAttribute('data-del-prod-id');
         if (!confirm('この商品を削除しますか？')) return;
         await fetch(`/api/products/${id}`, { method: 'DELETE' });
-        await loadProducts();
+        await Promise.all([loadProducts(), loadTaxonomies()]);
       });
     });
+  }
+
+  async function loadTaxonomies() {
+    const res = await fetch('/api/taxonomies');
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const datalist = document.getElementById('category-suggestions');
+    if (datalist) {
+      datalist.innerHTML = (data.categories || [])
+        .map((c) => `<option value="${escapeHtml(c.name)}"></option>`)
+        .join('');
+    }
+
+    const catTbody = document.getElementById('admin-categories-tbody');
+    if (catTbody) {
+      catTbody.innerHTML = (data.categories || [])
+        .map(
+          (c) => `
+            <tr>
+              <td>${escapeHtml(c.name)}</td>
+              <td>${c.count}</td>
+              <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn-sm" data-rename-cat="${escapeHtml(c.name)}">名称変更</button>
+                <button type="button" class="btn-sm btn-sm--danger" data-del-cat="${escapeHtml(c.name)}">削除</button>
+              </td>
+            </tr>
+          `,
+        )
+        .join('');
+
+      catTbody.querySelectorAll('[data-rename-cat]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const from = btn.getAttribute('data-rename-cat');
+          const to = prompt(
+            `カテゴリ「${from}」の新しい名前を入力してください`,
+            from,
+          );
+          if (!to || !to.trim() || to.trim() === from) return;
+          await fetch('/api/taxonomies/categories', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'rename', from, to: to.trim() }),
+          });
+          await Promise.all([loadProducts(), loadTaxonomies()]);
+        });
+      });
+
+      catTbody.querySelectorAll('[data-del-cat]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const from = btn.getAttribute('data-del-cat');
+          if (
+            !confirm(
+              `カテゴリ「${from}」を削除し、対象商品を「未分類」へ移動しますか？`,
+            )
+          )
+            return;
+          await fetch('/api/taxonomies/categories', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'delete', from }),
+          });
+          await Promise.all([loadProducts(), loadTaxonomies()]);
+        });
+      });
+    }
+
+    const tagTbody = document.getElementById('admin-tags-tbody');
+    if (tagTbody) {
+      tagTbody.innerHTML = (data.tags || [])
+        .map(
+          (t) => `
+            <tr>
+              <td>#${escapeHtml(t.name)}</td>
+              <td>${t.count}</td>
+              <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn-sm" data-rename-tag="${escapeHtml(t.name)}">名称変更</button>
+                <button type="button" class="btn-sm btn-sm--danger" data-del-tag="${escapeHtml(t.name)}">削除</button>
+              </td>
+            </tr>
+          `,
+        )
+        .join('');
+
+      tagTbody.querySelectorAll('[data-rename-tag]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const from = btn.getAttribute('data-rename-tag');
+          const to = prompt(
+            `タグ「#${from}」の新しい名前を入力してください`,
+            from,
+          );
+          if (!to || !to.trim() || to.trim() === from) return;
+          await fetch('/api/taxonomies/tags', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'rename', from, to: to.trim() }),
+          });
+          await Promise.all([loadProducts(), loadTaxonomies()]);
+        });
+      });
+
+      tagTbody.querySelectorAll('[data-del-tag]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const from = btn.getAttribute('data-del-tag');
+          if (!confirm(`タグ「#${from}」を全商品から外しますか？`)) return;
+          await fetch('/api/taxonomies/tags', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'delete', from }),
+          });
+          await Promise.all([loadProducts(), loadTaxonomies()]);
+        });
+      });
+    }
   }
 
   async function loadNotices() {
@@ -457,7 +663,7 @@
         return;
       }
       resetProductForm();
-      await loadProducts();
+      await Promise.all([loadProducts(), loadTaxonomies()]);
     });
 
   document
@@ -506,6 +712,7 @@
     );
 
   loadProducts();
+  loadTaxonomies();
   loadNotices();
   loadOrders();
 })();
