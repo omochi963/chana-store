@@ -1324,7 +1324,6 @@ body:has(.chana-subpage-section:target) #sec-info {
   border: 1px solid var(--line-soft);
   object-fit: cover;
 }
-
 .admin-preview-banner {
   width: 100%;
   max-width: 100%;
