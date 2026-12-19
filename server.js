@@ -12,6 +12,17 @@ const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 
+function splitTags(raw) {
+  return [
+    ...new Set(
+      String(raw || '')
+        .split(/[,、#\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 function generateUniqueOrderNumber() {
   const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   const existsStmt = db.prepare('SELECT 1 FROM orders WHERE order_number = ?');
@@ -29,7 +40,6 @@ function generateUniqueOrderNumber() {
   return `CH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
-// 既存DBに不足カラムがあれば安全に追加
 function ensureOrderColumns() {
   const cols = db
     .prepare('PRAGMA table_info(orders)')
@@ -272,7 +282,6 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
   return tx(orderId, stripeSessionId);
 }
 
-// Stripe Webhook（express.json() より前に配置して生ボディを検証）
 app.post(
   '/api/webhooks/stripe',
   express.raw({ type: 'application/json' }),
@@ -483,6 +492,7 @@ app.post('/api/products', basicAuth, (req, res) => {
       .json({ error: '商品名と有効な価格を入力してください' });
   }
 
+  const normalizedTags = splitTags(tags).join(', ');
   const info = db
     .prepare(
       `
@@ -497,7 +507,7 @@ app.post('/api/products', basicAuth, (req, res) => {
         ? Math.round(Number(proper_price))
         : null,
       String(category || 'カフェステッカー').trim(),
-      String(tags || '').trim(),
+      normalizedTags,
       Math.max(0, Math.round(Number(stock) || 0)),
       is_popular ? 1 : 0,
       String(image_url || '').trim(),
@@ -530,6 +540,8 @@ app.put('/api/products/:id', basicAuth, (req, res) => {
     description = existing.description,
   } = req.body;
 
+  const normalizedTags = splitTags(tags).join(', ');
+
   db.prepare(
     `
     UPDATE products
@@ -543,7 +555,7 @@ app.put('/api/products/:id', basicAuth, (req, res) => {
       ? Math.round(Number(proper_price))
       : null,
     String(category).trim(),
-    String(tags ?? '').trim(),
+    normalizedTags,
     Math.max(0, Math.round(Number(stock) || 0)),
     is_popular ? 1 : 0,
     String(image_url).trim(),
@@ -563,6 +575,102 @@ app.delete('/api/products/:id', basicAuth, (req, res) => {
     return res.status(404).json({ error: '商品が見つかりません' });
   }
   res.json({ ok: true });
+});
+
+// [管理画面] カテゴリ・タグ一覧取得（集計）
+app.get('/api/taxonomies', basicAuth, (req, res) => {
+  const rows = db.prepare('SELECT category, tags FROM products').all();
+  const catMap = new Map();
+  const tagMap = new Map();
+
+  for (const row of rows) {
+    const cat = String(row.category || '').trim();
+    if (cat) catMap.set(cat, (catMap.get(cat) || 0) + 1);
+
+    for (const tag of splitTags(row.tags)) {
+      tagMap.set(tag, (tagMap.get(tag) || 0) + 1);
+    }
+  }
+
+  const categories = [...catMap.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+
+  const tags = [...tagMap.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ja'));
+
+  res.json({ categories, tags });
+});
+
+// [管理画面] カテゴリ名称変更・一括削除
+app.patch('/api/taxonomies/categories', basicAuth, (req, res) => {
+  const action = String(req.body?.action || 'rename');
+  const fromName = String(req.body?.from || '').trim();
+  const toName = String(req.body?.to || '未分類').trim();
+
+  if (!fromName) {
+    return res.status(400).json({ error: '対象カテゴリを指定してください' });
+  }
+  if (action === 'rename' && !toName) {
+    return res
+      .status(400)
+      .json({ error: '新しいカテゴリ名を入力してください' });
+  }
+
+  const targetCategory = action === 'delete' ? '未分類' : toName;
+  const tx = db.transaction(() => {
+    const info = db
+      .prepare('UPDATE products SET category = ? WHERE category = ?')
+      .run(targetCategory, fromName);
+    return info.changes;
+  });
+
+  const updatedCount = tx();
+  res.json({ ok: true, updatedCount, category: targetCategory });
+});
+
+// [管理画面] タグ名称変更・一括削除
+app.patch('/api/taxonomies/tags', basicAuth, (req, res) => {
+  const action = String(req.body?.action || 'rename');
+  const fromTag = String(req.body?.from || '').trim();
+  const toTag = String(req.body?.to || '').trim();
+
+  if (!fromTag) {
+    return res.status(400).json({ error: '対象タグを指定してください' });
+  }
+  if (action === 'rename' && !toTag) {
+    return res.status(400).json({ error: '新しいタグ名を入力してください' });
+  }
+
+  const tx = db.transaction(() => {
+    const rows = db.prepare('SELECT id, tags FROM products').all();
+    const updateStmt = db.prepare('UPDATE products SET tags = ? WHERE id = ?');
+    let updatedCount = 0;
+
+    for (const row of rows) {
+      const currentTags = splitTags(row.tags);
+      if (!currentTags.includes(fromTag)) continue;
+
+      const nextTags = [];
+      for (const t of currentTags) {
+        if (t === fromTag) {
+          if (action === 'rename' && !nextTags.includes(toTag)) {
+            nextTags.push(toTag);
+          }
+        } else if (!nextTags.includes(t)) {
+          nextTags.push(t);
+        }
+      }
+
+      updateStmt.run(nextTags.join(', '), row.id);
+      updatedCount += 1;
+    }
+    return updatedCount;
+  });
+
+  const updatedCount = tx();
+  res.json({ ok: true, updatedCount });
 });
 
 // お知らせ一覧取得
@@ -606,7 +714,7 @@ app.delete('/api/notices/:id', basicAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// 注文作成（決済完了まで在庫を減らさない「支払い待ち」注文を作成し、Stripe Checkout へ遷移）
+// 注文作成
 app.post('/api/orders', async (req, res) => {
   const {
     customer_name,
@@ -716,7 +824,7 @@ app.post('/api/orders', async (req, res) => {
   }
 });
 
-// Stripe 決済完了確認（支払い済みが確認できた注文のみ在庫を減算）
+// Stripe 決済完了確認
 app.post('/api/orders/confirm-checkout', async (req, res) => {
   const orderId = Number(req.body?.order_id);
   const sessionId = String(req.body?.session_id || '').trim();
@@ -759,7 +867,7 @@ app.post('/api/orders/confirm-checkout', async (req, res) => {
   }
 });
 
-// [管理画面] 注文一覧取得（検索・フィルタ・新規順対応）
+// [管理画面] 注文一覧取得
 app.get('/api/orders', basicAuth, (req, res) => {
   const { status = '', q = '', sort = 'newest' } = req.query;
   const conditions = [];
@@ -819,12 +927,10 @@ app.patch('/api/orders/:id', basicAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// ショップ管理画面ルーティング
 app.get('/admin', basicAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
-// デザイン管理画面ルーティング
 app.get('/design', basicAuth, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'design.html'));
 });
