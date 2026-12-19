@@ -6,6 +6,10 @@
     <title>ショップ管理画面｜ちゃなすとあ</title>
     <link rel="stylesheet" href="/css/style.css" />
     <style>
+      .admin-wrap,
+      .admin-wrap * {
+        box-sizing: border-box;
+      }
       .admin-wrap {
         max-width: 1120px;
         margin: 28px auto 64px;
@@ -20,14 +24,28 @@
       }
       .admin-form-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 12px;
+        align-items: stretch;
+      }
+      @media (max-width: 768px) {
+        .admin-form-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .admin-wrap .chana-form-input,
+      .admin-wrap .chana-form-textarea,
+      .admin-wrap .chana-filter-select {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
       }
       .admin-table-wrap {
         overflow-x: auto;
       }
       .admin-table {
         width: 100%;
+        table-layout: fixed;
         border-collapse: collapse;
         font-size: 13px;
       }
@@ -37,6 +55,7 @@
         padding: 10px 8px;
         text-align: left;
         vertical-align: top;
+        word-break: break-word;
       }
       .admin-table th {
         background: var(--bg-cream);
@@ -97,7 +116,8 @@
       }
       .admin-inline-input {
         width: 100%;
-        min-width: 120px;
+        max-width: 100%;
+        min-width: 0;
         min-height: 32px;
         padding: 4px 8px;
         font-size: 12px;
