@@ -1151,12 +1151,18 @@ img {
 .chana-subpage-section {
   display: none;
 }
-
-.chana-subpage-section:target {
+.chana-subpage-section:target,
+.chana-subpage-section.is-active {
   display: block;
   padding-top: 20px;
 }
 
+body.is-subpage-active .chana-hero,
+body.is-subpage-active .chana-top-banner,
+body.is-subpage-active #sec-new-items,
+body.is-subpage-active #sec-popular-items,
+body.is-subpage-active #sec-notice,
+body.is-subpage-active #sec-info,
 body:has(.chana-subpage-section:target) .chana-hero,
 body:has(.chana-subpage-section:target) .chana-top-banner,
 body:has(.chana-subpage-section:target) #sec-new-items,
