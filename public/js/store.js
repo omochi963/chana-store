@@ -899,15 +899,31 @@
     });
   }
 
+  function syncSubpageState() {
+    const hash = window.location.hash || '';
+    const sections = document.querySelectorAll('.chana-subpage-section');
+    let active = false;
+
+    sections.forEach((sec) => {
+      const isMatch = hash && sec.id === hash.slice(1);
+      sec.classList.toggle('is-active', isMatch);
+      if (isMatch) active = true;
+    });
+
+    document.body.classList.toggle('is-subpage-active', active);
+  }
+
   window.addEventListener('scroll', updateScrollTopButton, { passive: true });
   window.addEventListener('resize', updateScrollTopButton);
   window.addEventListener('hashchange', () => {
+    syncSubpageState();
     if (window.location.hash === '#sec-notice-detail') {
       renderNoticeDetail(activeNoticeId);
     }
     setTimeout(updateScrollTopButton, 50);
   });
 
+  syncSubpageState();
   renderCartBadge();
   loadInitialData();
 })();
