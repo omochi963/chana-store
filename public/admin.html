@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/css/style.css" />
     <style>
       .admin-wrap {
-        max-width: 1040px;
+        max-width: 1120px;
         margin: 28px auto 64px;
         padding: 0 18px;
       }
@@ -55,6 +55,11 @@
         color: #a13838;
         border-color: #e4b6b6;
       }
+      .btn-sm--primary {
+        background: var(--accent-caramel);
+        color: #fff;
+        border-color: var(--accent-caramel);
+      }
       .admin-nav-tabs {
         display: flex;
         gap: 10px;
@@ -89,6 +94,22 @@
         border-radius: 6px;
         border: 1px solid var(--border-soft);
         background: var(--bg-cream);
+      }
+      .admin-inline-input {
+        width: 100%;
+        min-width: 120px;
+        min-height: 32px;
+        padding: 4px 8px;
+        font-size: 12px;
+        border: 1px solid var(--border-soft);
+        border-radius: 6px;
+        background: #fff;
+      }
+      .admin-inline-actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 6px;
       }
       .admin-order-toolbar {
         display: grid;
@@ -158,6 +179,7 @@
               class="chana-form-input"
               type="text"
               name="category"
+              list="category-suggestions"
               placeholder="カテゴリ（例：カフェステッカー）"
               value="カフェステッカー"
             />
@@ -178,6 +200,7 @@
               value="10"
             />
           </div>
+          <datalist id="category-suggestions"></datalist>
           <input
             id="prod-image"
             class="chana-form-input"
@@ -217,7 +240,9 @@
       </section>
 
       <section class="admin-card">
-        <h2 style="margin: 0 0 12px; font-size: 18px">登録済み商品一覧</h2>
+        <h2 style="margin: 0 0 12px; font-size: 18px">
+          登録済み商品一覧（カテゴリ・タグのインライン編集対応）
+        </h2>
         <div class="admin-table-wrap">
           <table class="admin-table">
             <thead>
@@ -225,8 +250,8 @@
                 <th>ID</th>
                 <th>画像</th>
                 <th>商品名</th>
-                <th>カテゴリ</th>
-                <th>タグ</th>
+                <th>カテゴリ（直接編集）</th>
+                <th>タグ（直接編集）</th>
                 <th>価格</th>
                 <th>在庫</th>
                 <th>人気</th>
@@ -235,6 +260,44 @@
             </thead>
             <tbody id="admin-products-tbody"></tbody>
           </table>
+        </div>
+      </section>
+
+      <section class="admin-card">
+        <h2 style="margin: 0 0 12px; font-size: 18px">
+          カテゴリ・タグ一括管理
+        </h2>
+        <div class="admin-form-grid">
+          <div>
+            <h3 style="margin: 0 0 8px; font-size: 14px">カテゴリ一覧</h3>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>カテゴリ</th>
+                    <th>商品数</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-categories-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h3 style="margin: 0 0 8px; font-size: 14px">タグ一覧</h3>
+            <div class="admin-table-wrap">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>タグ</th>
+                    <th>商品数</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-tags-tbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 
