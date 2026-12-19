@@ -6,6 +6,9 @@
   let activeNoticeId = null;
   let cart = [];
 
+  let lastProductReturnHash = '#top';
+  let lastProductReturnLabel = 'ホームへ戻る';
+
   const CART_SVGS = {
     cart: '<circle cx="9" cy="20" r="1.5"></circle><circle cx="18" cy="20" r="1.5"></circle><path d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"></path>',
     bag: '<path d="M6 7h12l1 14H5L6 7z"></path><path d="M9 7a3 3 0 0 1 6 0"></path>',
@@ -64,42 +67,50 @@
     if (drawerEl) drawerEl.textContent = String(cnt);
   }
 
-  function applyDesignSettings(s = {}) {
+  function setDetailBackButton(hash, label) {
+    const btn = document.getElementById('chana-detail-back-btn');
+    if (!btn) return;
+    btn.href = hash;
+    btn.textContent = label;
+  }
+
+  function jumpToSectionInstant(targetId) {
+    const htmlEl = document.documentElement;
+    const prevBehavior = htmlEl.style.scrollBehavior;
+    htmlEl.style.scrollBehavior = 'auto';
+
+    const targetEl = document.getElementById(targetId);
+    if (targetEl) {
+      const top = targetEl.getBoundingClientRect().top + window.scrollY - 12;
+      window.scrollTo(0, Math.max(0, top));
+    } else {
+      window.scrollTo(0, 0);
+    }
+
+    requestAnimationFrame(() => {
+      htmlEl.style.scrollBehavior = prevBehavior;
+    });
+  }
+
+  function applyDesignSettings(s) {
     const root = document.documentElement;
-    if (s.icon_btn_size) {
-      const btnPx = Math.max(24, Math.min(80, Number(s.icon_btn_size) || 36));
-      root.style.setProperty('--icon-btn-size', `${btnPx}px`);
-    }
-    const iconPx = s.icon_size
-      ? Math.max(12, Math.min(44, Number(s.icon_size) || 18))
-      : 18;
-    if (s.icon_size) {
-      root.style.setProperty('--icon-size', `${iconPx}px`);
-    }
-    if (s.header_padding_v)
-      root.style.setProperty(
-        '--header-padding-v',
-        `${Number(s.header_padding_v)}px`,
-      );
-    if (s.logo_desktop)
-      root.style.setProperty('--logo-desktop', `${Number(s.logo_desktop)}px`);
-    if (s.banner_height_desktop)
-      root.style.setProperty(
-        '--banner-height-desktop',
-        `${Number(s.banner_height_desktop)}px`,
-      );
-    if (s.banner_height_mobile)
-      root.style.setProperty(
-        '--banner-height-mobile',
-        `${Number(s.banner_height_mobile)}px`,
-      );
-    if (s.main_max_width)
-      root.style.setProperty(
-        '--main-max-width',
-        `${Number(s.main_max_width)}px`,
-      );
-    if (s.section_gap)
-      root.style.setProperty('--section-gap', `${Number(s.section_gap)}px`);
+    const iconBtnPx = Math.max(24, Number(s.icon_btn_size) || 36);
+    const iconPx = Math.max(12, Number(s.icon_size) || 18);
+    const headerPadV = Math.max(4, Number(s.header_padding_v) || 8);
+    const logoDesktopPx = Math.max(32, Number(s.logo_desktop) || 66);
+    const bannerDeskPx = Math.max(140, Number(s.banner_height_desktop) || 320);
+    const bannerMobPx = Math.max(120, Number(s.banner_height_mobile) || 200);
+    const mainMaxWidthPx = Math.max(720, Number(s.main_max_width) || 1120);
+    const sectionGapPx = Math.max(12, Number(s.section_gap) || 34);
+
+    root.style.setProperty('--icon-btn-size', `${iconBtnPx}px`);
+    root.style.setProperty('--icon-size', `${iconPx}px`);
+    root.style.setProperty('--header-padding-v', `${headerPadV}px`);
+    root.style.setProperty('--logo-desktop', `${logoDesktopPx}px`);
+    root.style.setProperty('--banner-height-desktop', `${bannerDeskPx}px`);
+    root.style.setProperty('--banner-height-mobile', `${bannerMobPx}px`);
+    root.style.setProperty('--main-max-width', `${mainMaxWidthPx}px`);
+    root.style.setProperty('--section-gap', `${sectionGapPx}px`);
 
     const headerEl = document.getElementById('chana-site-header');
     if (headerEl) {
@@ -155,16 +166,12 @@
     if (desc && product) {
       desc.textContent = `「${product.title}」×${qty} をカートに入れました。`;
     }
-    if (popup) {
-      popup.hidden = false;
-    }
+    if (popup) popup.hidden = false;
   }
 
   function closeAddedPopup() {
     const popup = document.getElementById('chana-added-popup');
-    if (popup) {
-      popup.hidden = true;
-    }
+    if (popup) popup.hidden = true;
   }
 
   function addToCart(product, qty = 1) {
@@ -413,6 +420,36 @@
     }
   }
 
+  function openItemDetailPage(productId) {
+    const currentHash = window.location.hash || '#top';
+    if (currentHash === '#sec-all-items') {
+      lastProductReturnHash = '#sec-all-items';
+      lastProductReturnLabel = '一覧へ戻る';
+    } else if (currentHash === '#sec-popular-page') {
+      lastProductReturnHash = '#sec-popular-page';
+      lastProductReturnLabel = '人気一覧へ戻る';
+    } else if (currentHash === '#sec-search-page') {
+      lastProductReturnHash = '#sec-search-page';
+      lastProductReturnLabel = '検索結果へ戻る';
+    } else {
+      lastProductReturnHash = '#top';
+      lastProductReturnLabel = 'ホームへ戻る';
+    }
+
+    setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
+    renderItemDetail(productId);
+
+    if (window.location.hash === '#sec-item-detail') {
+      jumpToSectionInstant('sec-item-detail');
+      updateScrollTopButton();
+    } else {
+      history.replaceState(null, '', '#sec-item-detail');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      jumpToSectionInstant('sec-item-detail');
+      updateScrollTopButton();
+    }
+  }
+
   function runSearch({ q = '', category = '', tag = '' }) {
     const labelEl = document.getElementById('chana-search-label');
     const gridEl = document.getElementById('chana-search-grid');
@@ -450,30 +487,27 @@
     window.location.hash = 'sec-search-page';
   }
 
-  function makeNoticeExcerpt(text) {
-    const clean = String(text || '').trim();
-    if (clean.length <= NOTICE_EXCERPT_LEN) {
-      return { excerpt: clean, hasMore: false };
-    }
-    return { excerpt: clean.slice(0, NOTICE_EXCERPT_LEN) + '…', hasMore: true };
+  function makeExcerpt(text, maxLen = NOTICE_EXCERPT_LEN) {
+    const clean = String(text || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean.length <= maxLen) return clean;
+    return `${clean.slice(0, maxLen)}…`;
   }
 
-  function renderNoticeItem(notice) {
-    const { excerpt } = makeNoticeExcerpt(notice.body);
-    const badgeHtml =
-      Number(notice.is_important) === 1
-        ? '<span class="chana-notice-badge--important">重要</span>'
-        : '';
-
+  function renderNoticeItem(n) {
+    const isImportant = Number(n.is_important) === 1;
+    const badgeHtml = isImportant
+      ? '<span class="chana-notice-badge--important">重要</span>'
+      : '';
     return `
-      <li class="chana-notice-item" data-notice-id="${notice.id}" role="button" tabindex="0">
+      <li class="chana-notice-item" data-notice-id="${n.id}" tabindex="0" role="button" aria-label="${escapeHtml(n.title)}の詳細を見る">
         <div class="chana-notice-item__top">
-          <span class="chana-notice-list__date">${escapeHtml(notice.published_date)}</span>
+          <span class="chana-notice-list__date">${escapeHtml(n.published_date)}</span>
           ${badgeHtml}
+          <span class="chana-notice-list__title">${escapeHtml(n.title)}</span>
         </div>
-        <span class="chana-notice-list__title">${escapeHtml(notice.title)}</span>
-        <span class="chana-notice-list__text">${escapeHtml(excerpt)}</span>
-        <span class="chana-notice-item__toggle">▼ 押して詳細を読む</span>
+        <div class="chana-notice-list__excerpt">${escapeHtml(makeExcerpt(n.body))}</div>
       </li>
     `;
   }
@@ -647,7 +681,6 @@
     }
 
     if (status === 'cancel') {
-      // キャンセル時はカートを残す
       renderCartPage();
       if (feedback) {
         feedback.style.color = '#a13838';
@@ -661,7 +694,6 @@
   function updateScrollTopButton() {
     const btn = document.querySelector('.chana-scroll-top-btn');
     if (!btn) return;
-
     const doc = document.documentElement;
     const scrollableHeight = Math.max(0, doc.scrollHeight - window.innerHeight);
     const threshold = scrollableHeight / 3;
@@ -737,7 +769,8 @@
 
     const itemLink = e.target.closest('[data-item-id]');
     if (itemLink) {
-      renderItemDetail(itemLink.getAttribute('data-item-id'));
+      e.preventDefault();
+      openItemDetailPage(itemLink.getAttribute('data-item-id'));
       return;
     }
 
@@ -839,7 +872,6 @@
         }
 
         if (data.checkoutUrl) {
-          // 遷移時点ではカートを消さず、キャンセルで戻ったときも残せるようにする
           if (feedback) {
             feedback.style.color = 'var(--accent-deep)';
             feedback.textContent = 'Stripeの決済画面へ移動しています…';
