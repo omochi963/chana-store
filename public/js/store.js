@@ -220,25 +220,10 @@
     }
 
     if (browseMoreBtn) {
-      browseMoreBtn.addEventListener('click', () => {
-        const returnHash = addedPopupReturnHash || '#sec-all-items';
-        closeAddedPopup();
-
-        if (returnHash === '#sec-item-detail') {
-          const targetId = getSavedProductId() || activeProductId;
-          if (targetId) {
-            openItemDetailPage(targetId);
-            return;
-          }
-        }
-
-        const nextHash = returnHash.replace(/^#/, '');
-        if (window.location.hash !== `#${nextHash}`) {
-          window.location.hash = nextHash;
-        } else {
-          syncSubpageState();
-        }
-      });
+      browseMoreBtn.textContent =
+        addedPopupReturnHash === '#sec-item-detail'
+          ? 'お買い物を続ける'
+          : 'ほかの商品を見る';
     }
 
     if (desc && product) {
@@ -845,15 +830,23 @@
   const popupCloseBtn = document.getElementById('btn-close-added-popup');
   if (browseMoreBtn) {
     browseMoreBtn.addEventListener('click', () => {
+      const returnHash = addedPopupReturnHash || '#sec-all-items';
       closeAddedPopup();
-      window.location.hash = 'sec-all-items';
-    });
-  }
-  if (viewCartBtn) {
-    viewCartBtn.addEventListener('click', () => {
-      closeAddedPopup();
-      renderCartPage();
-      window.location.hash = 'sec-cart-page';
+
+      if (returnHash === '#sec-item-detail') {
+        const targetId = getSavedProductId() || activeProductId;
+        if (targetId) {
+          openItemDetailPage(targetId);
+          return;
+        }
+      }
+
+      const nextHash = returnHash.replace(/^#/, '');
+      if (window.location.hash !== `#${nextHash}`) {
+        window.location.hash = nextHash;
+      } else {
+        syncSubpageState();
+      }
     });
   }
   if (popupBackdrop) popupBackdrop.addEventListener('click', closeAddedPopup);
