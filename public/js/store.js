@@ -1,11 +1,13 @@
 (function () {
   const CART_KEY = 'chana_cart_v1';
+  const ACTIVE_ITEM_KEY = 'chana_active_item_id_v1';
   const NOTICE_EXCERPT_LEN = 45;
+
   let allProducts = [];
   let allNotices = [];
   let activeNoticeId = null;
+  let activeProductId = null;
   let cart = [];
-
   let lastProductReturnHash = '#top';
   let lastProductReturnLabel = 'ホームへ戻る';
 
@@ -28,6 +30,33 @@
     if (!Array.isArray(cart)) cart = [];
   } catch (_) {
     cart = [];
+  }
+
+  function setActiveProductId(id) {
+    const numId = Number(id);
+    activeProductId = Number.isFinite(numId) && numId > 0 ? numId : null;
+    try {
+      if (activeProductId) {
+        sessionStorage.setItem(ACTIVE_ITEM_KEY, String(activeProductId));
+      } else {
+        sessionStorage.removeItem(ACTIVE_ITEM_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function getSavedProductId() {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('item');
+    if (fromQuery) return Number(fromQuery);
+
+    if (activeProductId) return activeProductId;
+
+    try {
+      const saved = sessionStorage.getItem(ACTIVE_ITEM_KEY);
+      return saved ? Number(saved) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function saveCart() {
@@ -74,7 +103,22 @@
     btn.textContent = label;
   }
 
+  function scrollToTopInstant() {
+    const htmlEl = document.documentElement;
+    const prevBehavior = htmlEl.style.scrollBehavior;
+    htmlEl.style.scrollBehavior = 'auto';
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => {
+      htmlEl.style.scrollBehavior = prevBehavior;
+    });
+  }
+
   function jumpToSectionInstant(targetId) {
+    if (targetId === 'sec-item-detail') {
+      scrollToTopInstant();
+      return;
+    }
+
     const htmlEl = document.documentElement;
     const prevBehavior = htmlEl.style.scrollBehavior;
     htmlEl.style.scrollBehavior = 'auto';
@@ -175,33 +219,33 @@
   }
 
   function addToCart(product, qty = 1) {
-    if (!product || product.stock <= 0) return;
+    if (!product || Number(product.stock) <= 0) return;
     const addQty = Math.max(1, Number(qty) || 1);
-    const existing = cart.find((c) => c.productId === product.id);
-    const currentQty = existing ? existing.qty : 0;
-    const nextQty = Math.min(product.stock, currentQty + addQty);
+    const maxStock = Number(product.stock);
+    const index = cart.findIndex(
+      (c) => Number(c.productId) === Number(product.id),
+    );
+    const currentQty = index >= 0 ? Number(cart[index].qty || 0) : 0;
+    const nextQty = currentQty + addQty;
 
-    if (nextQty <= currentQty) {
-      alert('これ以上在庫がありません');
+    if (nextQty > maxStock) {
+      alert('在庫数を超えて追加できません');
       return;
     }
 
-    const addedCount = nextQty - currentQty;
-    if (existing) {
-      existing.qty = nextQty;
-      existing.stock = product.stock;
+    if (index >= 0) {
+      cart[index].qty = nextQty;
     } else {
       cart.push({
         productId: product.id,
         title: product.title,
         price: product.price,
-        stock: product.stock,
         qty: nextQty,
       });
     }
 
     saveCart();
-    openAddedPopup(product, addedCount);
+    openAddedPopup(product, addQty);
   }
 
   function updateCartItemQty(index, delta) {
@@ -210,8 +254,8 @@
     const prod = allProducts.find(
       (p) => Number(p.id) === Number(item.productId),
     );
-    const maxStock = prod ? Number(prod.stock) : Number(item.stock || 99);
-    const nextQty = Number(item.qty || 1) + delta;
+    const maxStock = prod ? Number(prod.stock) : Infinity;
+    const nextQty = Number(item.qty || 0) + Number(delta || 0);
 
     if (nextQty <= 0) {
       cart.splice(index, 1);
@@ -221,7 +265,6 @@
     } else {
       item.qty = nextQty;
     }
-
     saveCart();
   }
 
@@ -230,26 +273,27 @@
       product.image_url ||
       `https://placehold.co/400x400/F3E8DA/7A4E34?text=${encodeURIComponent(product.title)}`;
     const stockLabel =
-      product.stock > 0 ? `在庫: ${product.stock}` : 'SOLD OUT';
+      Number(product.stock) > 0 ? `在庫: ${product.stock}` : 'SOLD OUT';
     const tags = parseTags(product.tags);
     const tagBadgesHtml = tags.length
       ? `<div class="chana-tag-list">${tags.map((t) => `<span class="chana-tag-badge">#${escapeHtml(t)}</span>`).join('')}</div>`
       : '';
 
     return `
-      <li class="chana-item-card">
-        <a class="chana-item-card__link" href="#sec-item-detail" data-item-id="${product.id}">
-          <div class="chana-item-card__thumb">
-            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}" loading="lazy">
+      <article class="chana-item-card">
+        <a href="#sec-item-detail" data-item-id="${product.id}" class="chana-item-card__link">
+          <div class="chana-item-card__img">
+            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}">
           </div>
           <div class="chana-item-card__body">
-            <span class="chana-item-card__meta">${escapeHtml(product.category)} / ${stockLabel}</span>
-            <h3 class="chana-item-card__name">${escapeHtml(product.title)}</h3>
+            <div class="chana-item-card__cat">${escapeHtml(product.category || '')}</div>
+            <h3 class="chana-item-card__title">${escapeHtml(product.title)}</h3>
             ${tagBadgesHtml}
+            <div class="chana-item-card__meta">${escapeHtml(stockLabel)}</div>
             <p class="chana-item-card__price">${formatYen(product.price)}</p>
           </div>
         </a>
-      </li>
+      </article>
     `;
   }
 
@@ -421,6 +465,8 @@
   }
 
   function openItemDetailPage(productId) {
+    setActiveProductId(productId);
+
     const currentHash = window.location.hash || '#top';
     if (currentHash === '#sec-all-items') {
       lastProductReturnHash = '#sec-all-items';
@@ -437,17 +483,14 @@
     }
 
     setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
-    renderItemDetail(productId);
+    renderItemDetail(activeProductId);
 
-    if (window.location.hash === '#sec-item-detail') {
-      jumpToSectionInstant('sec-item-detail');
-      updateScrollTopButton();
-    } else {
-      history.replaceState(null, '', '#sec-item-detail');
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
-      jumpToSectionInstant('sec-item-detail');
-      updateScrollTopButton();
+    if (window.location.hash !== '#sec-item-detail') {
+      window.location.hash = 'sec-item-detail';
     }
+    syncSubpageState();
+    scrollToTopInstant();
+    updateScrollTopButton();
   }
 
   function runSearch({ q = '', category = '', tag = '' }) {
@@ -515,34 +558,15 @@
   function renderNoticeDetail(noticeId) {
     const box = document.getElementById('chana-notice-detail-box');
     if (!box) return;
-
-    const targetId = noticeId ?? activeNoticeId;
-    const notice = allNotices.find((n) => Number(n.id) === Number(targetId));
-
+    const notice = allNotices.find((n) => Number(n.id) === Number(noticeId));
     if (!notice) {
-      box.innerHTML = `
-        <p style="margin:0 0 12px;color:var(--ink-muted);">該当するお知らせが見つかりませんでした。</p>
-        <a class="chana-sub-btn" href="#sec-notice-page">お知らせ一覧へ戻る</a>
-      `;
+      box.innerHTML = '<p>お知らせが見つかりませんでした。</p>';
       return;
     }
-
-    const badgeHtml =
-      Number(notice.is_important) === 1
-        ? '<span class="chana-notice-badge--important">重要</span>'
-        : '';
-
     box.innerHTML = `
-      <div class="chana-notice-item__top" style="margin-bottom:8px;">
-        <span class="chana-notice-list__date">${escapeHtml(notice.published_date)}</span>
-        ${badgeHtml}
-      </div>
-      <h2 style="margin:0 0 14px;font-size:20px;line-height:1.45;color:var(--ink-espresso);">
-        ${escapeHtml(notice.title)}
-      </h2>
-      <div style="font-size:14px;line-height:1.85;color:var(--ink-espresso);white-space:pre-line;">
-        ${escapeHtml(notice.body)}
-      </div>
+      <div class="chana-notice-list__date">${escapeHtml(notice.published_date || '')}</div>
+      <h1>${escapeHtml(notice.title || '')}</h1>
+      <div style="white-space:pre-line;line-height:1.85;">${escapeHtml(notice.body || '')}</div>
     `;
   }
 
@@ -643,52 +667,18 @@
     const orderId = params.get('order_id');
     const sessionId = params.get('session_id');
     const feedback = document.getElementById('order-feedback');
-    if (!status) return;
+    if (!status || !feedback) return;
 
-    if (status === 'success' && orderId && sessionId) {
-      try {
-        const res = await fetch('/api/orders/confirm-checkout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            order_id: Number(orderId),
-            session_id: sessionId,
-          }),
-        });
-        const data = await res.json();
-
-        if (res.ok && data.paid) {
-          cart = [];
-          saveCart();
-          await refreshProductsOnly();
-          if (feedback) {
-            feedback.style.color = 'var(--accent-deep)';
-            feedback.textContent = `お支払いが完了し、ご注文が確定しました！（注文番号: #${orderId}）`;
-          }
-        } else if (feedback) {
-          feedback.style.color = '#a13838';
-          feedback.textContent =
-            data.error ||
-            'お支払いの完了を確認できませんでした。在庫は減算されていません。';
-        }
-      } catch (_) {
-        if (feedback) {
-          feedback.style.color = '#a13838';
-          feedback.textContent = '決済完了の確認中に通信エラーが発生しました。';
-        }
-      }
-      return;
+    if (status === 'success') {
+      feedback.style.color = 'var(--accent-deep)';
+      feedback.textContent = `お支払いが完了しました（注文番号: #${orderId || ''}）`;
+      cart = [];
+      saveCart();
+    } else if (status === 'cancel') {
+      feedback.style.color = '#a13838';
+      feedback.textContent = '決済がキャンセルされました。';
     }
-
-    if (status === 'cancel') {
-      renderCartPage();
-      if (feedback) {
-        feedback.style.color = '#a13838';
-        feedback.textContent = orderId
-          ? `決済がキャンセルされました（注文番号: #${orderId}）。カートの内容は保持されています。`
-          : '決済がキャンセルされました。カートの内容は保持されています。';
-      }
-    }
+    void sessionId;
   }
 
   function updateScrollTopButton() {
@@ -748,6 +738,16 @@
       bindNoticeNavigation(allNoticeList);
     }
 
+    if (window.location.hash === '#sec-item-detail') {
+      const targetId = getSavedProductId();
+      setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
+      if (targetId) {
+        renderItemDetail(targetId);
+      }
+      syncSubpageState();
+      scrollToTopInstant();
+    }
+
     if (window.location.hash === '#sec-notice-detail') {
       renderNoticeDetail(activeNoticeId);
     }
@@ -788,31 +788,19 @@
     }
   });
 
-  const searchForm = document.getElementById('chana-search-form');
-  if (searchForm) {
-    searchForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('chana-search-input');
-      runSearch({ q: input ? input.value.trim() : '' });
-    });
-  }
-
-  ['chana-filter-keyword', 'chana-filter-sort', 'chana-filter-instock'].forEach(
-    (id) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.addEventListener('input', applyAllFilters);
-        el.addEventListener('change', applyAllFilters);
-      }
-    },
-  );
+  const filterKw = document.getElementById('chana-filter-keyword');
+  const filterSort = document.getElementById('chana-filter-sort');
+  const filterStock = document.getElementById('chana-filter-instock');
+  if (filterKw) filterKw.addEventListener('input', applyAllFilters);
+  if (filterSort) filterSort.addEventListener('change', applyAllFilters);
+  if (filterStock) filterStock.addEventListener('change', applyAllFilters);
 
   const resetBtn = document.getElementById('chana-filter-reset');
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
-      document.getElementById('chana-filter-keyword').value = '';
-      document.getElementById('chana-filter-sort').value = 'default';
-      document.getElementById('chana-filter-instock').checked = false;
+      if (filterKw) filterKw.value = '';
+      if (filterSort) filterSort.value = 'default';
+      if (filterStock) filterStock.checked = false;
       applyAllFilters();
     });
   }
@@ -820,7 +808,7 @@
   const browseMoreBtn = document.getElementById('btn-browse-more');
   const viewCartBtn = document.getElementById('btn-view-cart');
   const popupBackdrop = document.getElementById('chana-popup-backdrop');
-
+  const popupCloseBtn = document.getElementById('btn-close-added-popup');
   if (browseMoreBtn) {
     browseMoreBtn.addEventListener('click', () => {
       closeAddedPopup();
@@ -834,9 +822,8 @@
       window.location.hash = 'sec-cart-page';
     });
   }
-  if (popupBackdrop) {
-    popupBackdrop.addEventListener('click', closeAddedPopup);
-  }
+  if (popupBackdrop) popupBackdrop.addEventListener('click', closeAddedPopup);
+  if (popupCloseBtn) popupCloseBtn.addEventListener('click', closeAddedPopup);
 
   const checkoutForm = document.getElementById('checkout-form');
   if (checkoutForm) {
@@ -919,6 +906,11 @@
     syncSubpageState();
     if (window.location.hash === '#sec-notice-detail') {
       renderNoticeDetail(activeNoticeId);
+    }
+    if (window.location.hash === '#sec-item-detail') {
+      const targetId = getSavedProductId();
+      if (targetId) renderItemDetail(targetId);
+      scrollToTopInstant();
     }
     setTimeout(updateScrollTopButton, 50);
   });
