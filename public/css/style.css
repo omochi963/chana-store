@@ -1146,15 +1146,18 @@ img {
 }
 
 /* ==========================================================================
-   CSS :target によるサブビュー切り替え
+   サブビュー切り替え（JS の is-active + CSS :target 連動）
    ========================================================================== */
-.chana-subpage-section,
+.chana-subpage-section {
+  display: none;
+}
+
 #sec-item-detail {
   scroll-margin-top: 0;
 }
 
-.chana-subpage-section:target,
-.chana-subpage-section.is-active {
+.chana-subpage-section.is-active,
+.chana-subpage-section:target {
   display: block;
   padding-top: 12px;
 }
@@ -1164,13 +1167,7 @@ body.is-subpage-active .chana-top-banner,
 body.is-subpage-active #sec-new-items,
 body.is-subpage-active #sec-popular-items,
 body.is-subpage-active #sec-notice,
-body.is-subpage-active #sec-info,
-body:has(.chana-subpage-section:target) .chana-hero,
-body:has(.chana-subpage-section:target) .chana-top-banner,
-body:has(.chana-subpage-section:target) #sec-new-items,
-body:has(.chana-subpage-section:target) #sec-popular-items,
-body:has(.chana-subpage-section:target) #sec-notice,
-body:has(.chana-subpage-section:target) #sec-info {
+body.is-subpage-active #sec-info {
   display: none;
 }
 
@@ -1179,6 +1176,7 @@ body:has(.chana-subpage-section:target) #sec-info {
   [id^='sec-'] {
     scroll-margin-top: var(--scroll-offset-desktop);
   }
+  .chana-subpage-section.is-active,
   .chana-subpage-section:target {
     padding-top: 28px;
   }
