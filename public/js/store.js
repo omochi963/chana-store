@@ -10,6 +10,7 @@
   let cart = [];
   let lastProductReturnHash = '#top';
   let lastProductReturnLabel = 'ホームへ戻る';
+  let addedPopupReturnHash = '#sec-all-items';
 
   const CART_SVGS = {
     cart: '<circle cx="9" cy="20" r="1.5"></circle><circle cx="18" cy="20" r="1.5"></circle><path d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"></path>',
@@ -207,6 +208,39 @@
   function openAddedPopup(product, qty) {
     const popup = document.getElementById('chana-added-popup');
     const desc = document.getElementById('chana-added-desc');
+    const browseMoreBtn = document.getElementById('btn-browse-more');
+    const currentHash = window.location.hash || '';
+
+    if (currentHash === '#sec-item-detail') {
+      addedPopupReturnHash = '#sec-item-detail';
+    } else if (currentHash && currentHash !== '#sec-cart-page') {
+      addedPopupReturnHash = currentHash;
+    } else {
+      addedPopupReturnHash = '#sec-all-items';
+    }
+
+    if (browseMoreBtn) {
+      browseMoreBtn.addEventListener('click', () => {
+        const returnHash = addedPopupReturnHash || '#sec-all-items';
+        closeAddedPopup();
+
+        if (returnHash === '#sec-item-detail') {
+          const targetId = getSavedProductId() || activeProductId;
+          if (targetId) {
+            openItemDetailPage(targetId);
+            return;
+          }
+        }
+
+        const nextHash = returnHash.replace(/^#/, '');
+        if (window.location.hash !== `#${nextHash}`) {
+          window.location.hash = nextHash;
+        } else {
+          syncSubpageState();
+        }
+      });
+    }
+
     if (desc && product) {
       desc.textContent = `「${product.title}」×${qty} をカートに入れました。`;
     }
