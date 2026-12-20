@@ -1148,13 +1148,15 @@ img {
 /* ==========================================================================
    CSS :target によるサブビュー切り替え
    ========================================================================== */
-.chana-subpage-section {
-  display: none;
+.chana-subpage-section,
+#sec-item-detail {
+  scroll-margin-top: 0;
 }
+
 .chana-subpage-section:target,
 .chana-subpage-section.is-active {
   display: block;
-  padding-top: 20px;
+  padding-top: 12px;
 }
 
 body.is-subpage-active .chana-hero,
