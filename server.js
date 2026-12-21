@@ -321,10 +321,21 @@ app.get('/api/settings', async (_req, res) => {
 // [管理画面/デザイン画面] 設定保存
 app.put('/api/settings', basicAuth, async (req, res) => {
   try {
-    const entries = Object.entries(req.body?.settings || req.body || {});
+    const raw =
+      req.body?.settings && typeof req.body.settings === 'object'
+        ? req.body.settings
+        : req.body || {};
+    const entries = Object.entries(raw);
+
     await withTransaction(async (client) => {
       for (const [key, value] of entries) {
         if (!key || key === 'settings') continue;
+        const normalizedValue =
+          value === null || value === undefined
+            ? ''
+            : typeof value === 'object'
+              ? JSON.stringify(value)
+              : String(value);
         await client.query(
           `
           INSERT INTO site_settings (setting_key, setting_value)
@@ -332,14 +343,17 @@ app.put('/api/settings', basicAuth, async (req, res) => {
           ON CONFLICT (setting_key)
           DO UPDATE SET setting_value = EXCLUDED.setting_value
           `,
-          [String(key), String(value ?? '')],
+          [String(key), normalizedValue],
         );
       }
     });
     res.json({ ok: true });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: '設定の保存に失敗しました' });
+    console.error('PUT /api/settings error:', err);
+    res.status(500).json({
+      error: '設定の保存に失敗しました',
+      detail: err.message,
+    });
   }
 });
 
