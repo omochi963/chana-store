@@ -14,6 +14,102 @@
     return '¥' + Number(n || 0).toLocaleString('ja-JP');
   }
 
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () =>
+        reject(new Error('ファイルの読み込みに失敗しました'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function syncProductImagePreview(url) {
+    const preview = document.getElementById('prod-image-preview');
+    if (!preview) return;
+    const clean = String(url || '').trim();
+    if (!clean) {
+      preview.removeAttribute('src');
+      preview.style.display = 'none';
+      return;
+    }
+    preview.src = clean;
+    preview.style.display = 'block';
+  }
+
+  function resetProductImageUploader() {
+    const fileInput = document.getElementById('prod-image-file');
+    const statusEl = document.getElementById('prod-upload-status');
+    if (fileInput) fileInput.value = '';
+    if (statusEl) statusEl.textContent = '';
+    syncProductImagePreview('');
+  }
+
+  async function uploadSelectedProductImage() {
+    const fileInput = document.getElementById('prod-image-file');
+    const urlInput = document.getElementById('prod-image');
+    const statusEl = document.getElementById('prod-upload-status');
+    const uploadBtn = document.getElementById('prod-upload-btn');
+
+    const file = fileInput?.files?.[0];
+    if (!file) {
+      if (statusEl) statusEl.textContent = '画像ファイルを選択してください。';
+      return;
+    }
+
+    if (uploadBtn) uploadBtn.disabled = true;
+    if (statusEl) statusEl.textContent = 'アップロード中...';
+
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name,
+          dataUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || 'アップロードに失敗しました');
+      }
+
+      if (urlInput) urlInput.value = data.url;
+      syncProductImagePreview(data.url);
+      if (statusEl)
+        statusEl.textContent = 'アップロード完了（URLを反映しました）';
+    } catch (err) {
+      const msg = err.message || 'アップロードに失敗しました';
+      if (statusEl) statusEl.textContent = msg;
+      alert(msg);
+    } finally {
+      if (uploadBtn) uploadBtn.disabled = false;
+    }
+  }
+
+  function bindProductImageUploader() {
+    const fileInput = document.getElementById('prod-image-file');
+    const uploadBtn = document.getElementById('prod-upload-btn');
+    const urlInput = document.getElementById('prod-image');
+
+    if (uploadBtn) {
+      uploadBtn.addEventListener('click', uploadSelectedProductImage);
+    }
+    if (fileInput) {
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files?.[0]) {
+          uploadSelectedProductImage();
+        }
+      });
+    }
+    if (urlInput) {
+      urlInput.addEventListener('input', () =>
+        syncProductImagePreview(urlInput.value),
+      );
+    }
+  }
+
   function parseOrderDate(createdAt) {
     if (!createdAt) return null;
     const normalized = String(createdAt).includes('T')
@@ -239,6 +335,7 @@
     document.getElementById('prod-stock').value = '10';
     document.getElementById('prod-submit-btn').textContent = '商品を保存';
     document.getElementById('prod-cancel-edit').hidden = true;
+    resetProductImageUploader();
   }
 
   async function saveInlineTaxonomy(productId, category, tags) {
@@ -379,6 +476,11 @@
         document.getElementById('prod-tags').value = p.tags || '';
         document.getElementById('prod-stock').value = p.stock;
         document.getElementById('prod-image').value = p.image_url || '';
+        syncProductImagePreview(p.image_url || '');
+        const fileInput = document.getElementById('prod-image-file');
+        if (fileInput) fileInput.value = '';
+        const statusEl = document.getElementById('prod-upload-status');
+        if (statusEl) statusEl.textContent = '';
         document.getElementById('prod-popular').checked = Boolean(p.is_popular);
         document.getElementById('prod-desc').value = p.description || '';
         document.getElementById('prod-submit-btn').textContent = '商品を更新';
@@ -711,6 +813,7 @@
       exportOrdersPdf(currentFilteredOrders),
     );
 
+  bindProductImageUploader();
   loadProducts();
   loadTaxonomies();
   loadNotices();
