@@ -1,22 +1,121 @@
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const db = require('./db');
+const { query, withTransaction } = require('./db');
+const { uploadDataUrlToSupabase } = require('./storage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'changeme';
+const ADMIN_PASS = process.env.ADMIN_PASS || 'change-me';
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 
-function splitTags(raw) {
+function verifyStripeWebhookSignature(rawBodyBuf, sigHeader, secret) {
+  if (!sigHeader || !secret) return false;
+  const parts = Object.fromEntries(
+    String(sigHeader)
+      .split(',')
+      .map((kv) => kv.split('='))
+      .filter((pair) => pair.length === 2),
+  );
+  const timestamp = parts.t;
+  const v1 = parts.v1;
+  if (!timestamp || !v1) return false;
+
+  const signedPayload = `${timestamp}.${rawBodyBuf.toString('utf8')}`;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(signedPayload)
+    .digest('hex');
+
+  return (
+    expected.length === v1.length &&
+    crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(v1))
+  );
+}
+
+// Stripe Webhook（生ボディ検証が必要なため json パーサより前に登録）
+async function handleStripeWebhook(req, res) {
+  if (!STRIPE_WEBHOOK_SECRET) {
+    return res.status(500).send('STRIPE_WEBHOOK_SECRET is not configured');
+  }
+  const sigHeader = req.headers['stripe-signature'];
+  const isValid = verifyStripeWebhookSignature(
+    req.body,
+    sigHeader,
+    STRIPE_WEBHOOK_SECRET,
+  );
+  if (!isValid) {
+    return res.status(400).send('Invalid Stripe webhook signature');
+  }
+
+  let event;
+  try {
+    event = JSON.parse(req.body.toString('utf8'));
+  } catch (_) {
+    return res.status(400).send('Invalid JSON payload');
+  }
+
+  try {
+    if (
+      event.type === 'checkout.session.completed' ||
+      event.type === 'checkout.session.async_payment_succeeded'
+    ) {
+      const session = event.data?.object || {};
+      if (session.payment_status === 'paid') {
+        const rawOrderId =
+          session.metadata?.order_id || session.client_reference_id;
+        const orderId = Number(rawOrderId);
+        if (Number.isInteger(orderId) && orderId > 0) {
+          await finalizePaidOrderTx(orderId, session.id || '');
+        }
+      }
+    }
+    return res.json({ received: true });
+  } catch (err) {
+    console.error('Webhook processing error:', err);
+    return res.status(500).send('Webhook handler error');
+  }
+}
+
+app.post(
+  '/api/stripe/webhook',
+  express.raw({ type: 'application/json' }),
+  handleStripeWebhook,
+);
+app.post(
+  '/api/webhooks/stripe',
+  express.raw({ type: 'application/json' }),
+  handleStripeWebhook,
+);
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+function basicAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Basic ')) {
+    res.set('WWW-Authenticate', 'Basic realm="Admin Area"');
+    return res.status(401).json({ error: '認証が必要です' });
+  }
+  const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+  const idx = decoded.indexOf(':');
+  const user = idx >= 0 ? decoded.slice(0, idx) : '';
+  const pass = idx >= 0 ? decoded.slice(idx + 1) : '';
+  if (user !== ADMIN_USER || pass !== ADMIN_PASS) {
+    res.set('WWW-Authenticate', 'Basic realm="Admin Area"');
+    return res.status(401).json({ error: '認証情報が正しくありません' });
+  }
+  return next();
+}
+
+function splitTags(rawTags) {
   return [
     ...new Set(
-      String(raw || '')
+      String(rawTags || '')
         .split(/[,、#\s]+/)
         .map((t) => t.trim())
         .filter(Boolean),
@@ -24,106 +123,31 @@ function splitTags(raw) {
   ];
 }
 
-function generateUniqueOrderNumber() {
-  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const existsStmt = db.prepare('SELECT 1 FROM orders WHERE order_number = ?');
+function getBaseUrl(req) {
+  if (APP_URL) return APP_URL;
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.headers['x-forwarded-host'] || req.get('host');
+  return `${proto}://${host}`;
+}
 
+async function generateUniqueOrderNumber(client) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let attempt = 0; attempt < 30; attempt++) {
     const bytes = crypto.randomBytes(8);
     let code = 'CH-';
     for (let i = 0; i < bytes.length; i++) {
       code += alphabet[bytes[i] % alphabet.length];
     }
-    if (!existsStmt.get(code)) {
-      return code;
-    }
-  }
-  return `CH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-}
-
-function ensureOrderColumns() {
-  const cols = db
-    .prepare('PRAGMA table_info(orders)')
-    .all()
-    .map((c) => c.name);
-  if (!cols.includes('stripe_session_id')) {
-    db.exec(
-      "ALTER TABLE orders ADD COLUMN stripe_session_id TEXT NOT NULL DEFAULT ''",
+    const exists = await client.query(
+      'SELECT 1 FROM orders WHERE order_number = $1 LIMIT 1',
+      [code],
     );
+    if (exists.rowCount === 0) return code;
   }
-  if (!cols.includes('stock_deducted')) {
-    db.exec(
-      'ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0',
-    );
-  }
-  if (!cols.includes('customer_phone')) {
-    db.exec(
-      "ALTER TABLE orders ADD COLUMN customer_phone TEXT NOT NULL DEFAULT ''",
-    );
-  }
-  if (!cols.includes('order_number')) {
-    db.exec(
-      "ALTER TABLE orders ADD COLUMN order_number TEXT NOT NULL DEFAULT ''",
-    );
-  }
-  db.exec(
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number_unique ON orders(order_number) WHERE order_number <> ''",
-  );
-
-  const rowsWithoutNum = db
-    .prepare(
-      "SELECT id FROM orders WHERE order_number = '' OR order_number IS NULL",
-    )
-    .all();
-  const updateNumStmt = db.prepare(
-    'UPDATE orders SET order_number = ? WHERE id = ?',
-  );
-  for (const r of rowsWithoutNum) {
-    updateNumStmt.run(generateUniqueOrderNumber(), r.id);
-  }
-}
-ensureOrderColumns();
-
-function verifyStripeWebhookSignature(rawBodyBuffer, sigHeader, secret) {
-  if (!secret || !sigHeader || !Buffer.isBuffer(rawBodyBuffer)) {
-    return false;
-  }
-
-  const parts = String(sigHeader).split(',');
-  let timestamp = '';
-  const signatures = [];
-
-  for (const part of parts) {
-    const [k, v] = part.split('=');
-    if (k === 't') timestamp = v;
-    if (k === 'v1' && v) signatures.push(v);
-  }
-
-  if (!timestamp || signatures.length === 0) {
-    return false;
-  }
-
-  const signedPayload = `${timestamp}.${rawBodyBuffer.toString('utf8')}`;
-  const expectedHex = crypto
-    .createHmac('sha256', secret)
-    .update(signedPayload, 'utf8')
-    .digest('hex');
-  const expectedBuf = Buffer.from(expectedHex, 'utf8');
-
-  return signatures.some((sig) => {
-    const sigBuf = Buffer.from(sig, 'utf8');
-    return (
-      sigBuf.length === expectedBuf.length &&
-      crypto.timingSafeEqual(sigBuf, expectedBuf)
-    );
-  });
-}
-
-function getBaseUrl(req) {
-  if (APP_URL) return APP_URL;
-  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-  const host = req.get('host');
-  return `${proto}://${host}`;
+  return `CH-${Date.now().toString(36).toUpperCase()}-${crypto
+    .randomBytes(2)
+    .toString('hex')
+    .toUpperCase()}`;
 }
 
 async function createStripeCheckoutSession({
@@ -136,7 +160,6 @@ async function createStripeCheckoutSession({
   if (!STRIPE_SECRET_KEY) {
     throw new Error('STRIPE_SECRET_KEY が設定されていません');
   }
-
   const params = new URLSearchParams();
   params.append('mode', 'payment');
   params.append(
@@ -180,7 +203,6 @@ async function createStripeCheckoutSession({
     },
     body: params.toString(),
   });
-
   const sessionData = await stripeRes.json();
   if (!stripeRes.ok || !sessionData.url) {
     throw new Error(
@@ -188,7 +210,6 @@ async function createStripeCheckoutSession({
         'Stripe Checkout セッションの作成に失敗しました',
     );
   }
-
   return sessionData;
 }
 
@@ -196,32 +217,29 @@ async function fetchStripeCheckoutSession(sessionId) {
   if (!STRIPE_SECRET_KEY) {
     throw new Error('STRIPE_SECRET_KEY が設定されていません');
   }
-
   const stripeRes = await fetch(
     `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
     {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${STRIPE_SECRET_KEY}`,
-      },
+      headers: { Authorization: `Bearer ${STRIPE_SECRET_KEY}` },
     },
   );
-
   const sessionData = await stripeRes.json();
   if (!stripeRes.ok) {
     throw new Error(
       sessionData?.error?.message || 'Stripe 決済状況の確認に失敗しました',
     );
   }
-
   return sessionData;
 }
 
-function finalizePaidOrderTx(orderId, stripeSessionId) {
-  const tx = db.transaction((targetOrderId, sessionId) => {
-    const order = db
-      .prepare('SELECT * FROM orders WHERE id = ?')
-      .get(targetOrderId);
+async function finalizePaidOrderTx(orderId, stripeSessionId) {
+  return withTransaction(async (client) => {
+    const orderRes = await client.query(
+      'SELECT * FROM orders WHERE id = $1 FOR UPDATE',
+      [orderId],
+    );
+    const order = orderRes.rows[0];
     if (!order) {
       throw new Error('注文が見つかりません');
     }
@@ -239,10 +257,11 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
     for (const item of orderItems) {
       const productId = Number(item.productId);
       const qty = Math.max(1, Math.round(Number(item.qty) || 1));
-      const prod = db
-        .prepare('SELECT * FROM products WHERE id = ?')
-        .get(productId);
-
+      const prodRes = await client.query(
+        'SELECT id, title, stock FROM products WHERE id = $1 FOR UPDATE',
+        [productId],
+      );
+      const prod = prodRes.rows[0];
       if (!prod) {
         throw new Error(`商品「${item.title}」が見つかりません`);
       }
@@ -256,21 +275,22 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
     for (const item of orderItems) {
       const productId = Number(item.productId);
       const qty = Math.max(1, Math.round(Number(item.qty) || 1));
-      db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').run(
-        qty,
-        productId,
+      await client.query(
+        'UPDATE products SET stock = stock - $1 WHERE id = $2',
+        [qty, productId],
       );
     }
 
-    db.prepare(
+    await client.query(
       `
       UPDATE orders
       SET status = '新規注文',
           stock_deducted = 1,
-          stripe_session_id = CASE WHEN ? != '' THEN ? ELSE stripe_session_id END
-      WHERE id = ?
-    `,
-    ).run(sessionId || '', sessionId || '', targetOrderId);
+          stripe_session_id = CASE WHEN $1 <> '' THEN $1 ELSE stripe_session_id END
+      WHERE id = $2
+      `,
+      [stripeSessionId || '', orderId],
+    );
 
     return {
       alreadyFinalized: false,
@@ -279,603 +299,542 @@ function finalizePaidOrderTx(orderId, stripeSessionId) {
       status: '新規注文',
     };
   });
-
-  return tx(orderId, stripeSessionId);
 }
 
-app.post(
-  '/api/webhooks/stripe',
-  express.raw({ type: 'application/json' }),
-  (req, res) => {
-    const sigHeader = req.headers['stripe-signature'];
-    if (!STRIPE_WEBHOOK_SECRET) {
-      return res.status(500).send('STRIPE_WEBHOOK_SECRET is not configured');
-    }
-
-    const isValid = verifyStripeWebhookSignature(
-      req.body,
-      sigHeader,
-      STRIPE_WEBHOOK_SECRET,
-    );
-    if (!isValid) {
-      return res.status(400).send('Invalid Stripe webhook signature');
-    }
-
-    let event;
-    try {
-      event = JSON.parse(req.body.toString('utf8'));
-    } catch (_) {
-      return res.status(400).send('Invalid JSON payload');
-    }
-
-    try {
-      if (
-        event.type === 'checkout.session.completed' ||
-        event.type === 'checkout.session.async_payment_succeeded'
-      ) {
-        const session = event.data?.object || {};
-        if (session.payment_status === 'paid') {
-          const rawOrderId =
-            session.metadata?.order_id || session.client_reference_id;
-          const orderId = Number(rawOrderId);
-          if (Number.isInteger(orderId) && orderId > 0) {
-            finalizePaidOrderTx(orderId, session.id || '');
-          }
-        }
-      }
-
-      return res.json({ received: true });
-    } catch (err) {
-      console.error('Webhook processing error:', err);
-      return res.status(500).send('Webhook handler error');
-    }
-  },
-);
-
-app.use(express.json({ limit: '10mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
-
-function basicAuth(req, res, next) {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Basic ')) {
-    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
-    return res.status(401).send('Authentication required');
-  }
-
-  const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
-  const colonIdx = decoded.indexOf(':');
-  const user = colonIdx >= 0 ? decoded.slice(0, colonIdx) : '';
-  const pass = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : '';
-
-  const userBuf = Buffer.from(user);
-  const expectedUserBuf = Buffer.from(ADMIN_USER);
-  const passBuf = Buffer.from(pass);
-  const expectedPassBuf = Buffer.from(ADMIN_PASS);
-
-  const validUser =
-    userBuf.length === expectedUserBuf.length &&
-    crypto.timingSafeEqual(userBuf, expectedUserBuf);
-  const validPass =
-    passBuf.length === expectedPassBuf.length &&
-    crypto.timingSafeEqual(passBuf, expectedPassBuf);
-
-  if (!validUser || !validPass) {
-    res.set('WWW-Authenticate', 'Basic realm="Chana Store Admin"');
-    return res.status(401).send('Invalid credentials');
-  }
-
-  return next();
-}
-
-// [管理画面] 画像アップロード（ロゴ・ヘッダー・バナー用）
-const uploadsDir = path.join(__dirname, 'public', 'uploads');
-fs.mkdirSync(uploadsDir, { recursive: true });
-
-app.post('/api/upload', basicAuth, (req, res) => {
-  const { filename = 'upload.png', dataUrl = '' } = req.body || {};
-  const match = String(dataUrl).match(
-    /^data:image\/(png|jpe?g|gif|webp);base64,(.+)$/i,
-  );
-  if (!match) {
-    return res
-      .status(400)
-      .json({ error: '対応していない画像形式です（PNG/JPG/GIF/WebP）' });
-  }
-
-  const ext =
-    match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
-  const baseName =
-    path
-      .basename(String(filename), path.extname(String(filename)))
-      .replace(/[^a-zA-Z0-9_-]/g, '')
-      .slice(0, 32) || 'img';
-  const savedName = `${Date.now()}-${baseName}.${ext}`;
-  const outPath = path.join(uploadsDir, savedName);
-
+// 設定取得
+app.get('/api/settings', async (_req, res) => {
   try {
-    fs.writeFileSync(outPath, Buffer.from(match[2], 'base64'));
-    return res.json({ url: `/uploads/${savedName}` });
-  } catch (err) {
-    console.error('Upload error:', err);
-    return res.status(500).json({ error: '画像の保存に失敗しました' });
-  }
-});
-
-// サイト設定取得
-app.get('/api/settings', (req, res) => {
-  const rows = db
-    .prepare('SELECT setting_key, setting_value FROM site_settings')
-    .all();
-  const settings = {};
-  for (const row of rows) {
-    settings[row.setting_key] = row.setting_value;
-  }
-  res.json({ settings });
-});
-
-// [管理画面] サイト設定更新
-app.put('/api/settings', basicAuth, (req, res) => {
-  const updates = req.body && typeof req.body === 'object' ? req.body : {};
-  const upsert = db.prepare(`
-    INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?)
-    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
-  `);
-
-  const allowedKeys = [
-    'logo_url',
-    'banner_url',
-    'banner_text',
-    'header_image_url',
-    'cart_icon_style',
-    'search_icon_style',
-    'icon_btn_size',
-    'icon_size',
-    'header_padding_v',
-    'logo_desktop',
-    'banner_height_desktop',
-    'banner_height_mobile',
-    'main_max_width',
-    'section_gap',
-  ];
-
-  const saveTx = db.transaction((entries) => {
-    for (const [k, v] of entries) {
-      if (allowedKeys.includes(k)) {
-        upsert.run(k, String(v ?? ''));
-      }
+    const result = await query(
+      'SELECT setting_key, setting_value FROM site_settings',
+    );
+    const settings = {};
+    for (const row of result.rows) {
+      settings[row.setting_key] = row.setting_value;
     }
-  });
-
-  saveTx(Object.entries(updates));
-  const rows = db
-    .prepare('SELECT setting_key, setting_value FROM site_settings')
-    .all();
-  const settings = {};
-  for (const row of rows) {
-    settings[row.setting_key] = row.setting_value;
+    res.json({ settings });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '設定の取得に失敗しました' });
   }
-  res.json({ settings });
+});
+
+// [管理画面/デザイン画面] 設定保存
+app.put('/api/settings', basicAuth, async (req, res) => {
+  try {
+    const entries = Object.entries(req.body?.settings || req.body || {});
+    await withTransaction(async (client) => {
+      for (const [key, value] of entries) {
+        if (!key || key === 'settings') continue;
+        await client.query(
+          `
+          INSERT INTO site_settings (setting_key, setting_value)
+          VALUES ($1, $2)
+          ON CONFLICT (setting_key)
+          DO UPDATE SET setting_value = EXCLUDED.setting_value
+          `,
+          [String(key), String(value ?? '')],
+        );
+      }
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '設定の保存に失敗しました' });
+  }
+});
+
+// [管理画面/デザイン画面] 画像アップロード（Supabase Storage）
+app.post('/api/upload', basicAuth, async (req, res) => {
+  try {
+    const { filename, dataUrl } = req.body || {};
+    const url = await uploadDataUrlToSupabase(filename, dataUrl);
+    res.json({ url });
+  } catch (err) {
+    console.error(err);
+    res
+      .status(400)
+      .json({ error: err.message || 'アップロードに失敗しました' });
+  }
 });
 
 // 商品一覧取得
-app.get('/api/products', (req, res) => {
-  const { q = '', category = '', popular = '', inStock = '' } = req.query;
-  const conditions = [];
-  const params = [];
+app.get('/api/products', async (req, res) => {
+  try {
+    const { q = '', category = '', popular = '', inStock = '' } = req.query;
+    const conditions = [];
+    const params = [];
 
-  if (q.trim()) {
-    conditions.push(
-      '(title LIKE ? OR description LIKE ? OR category LIKE ? OR tags LIKE ?)',
+    if (String(q).trim()) {
+      params.push(`%${String(q).trim()}%`);
+      const idx = params.length;
+      conditions.push(
+        `(title ILIKE $${idx} OR description ILIKE $${idx} OR category ILIKE $${idx} OR tags ILIKE $${idx})`,
+      );
+    }
+    if (String(category).trim()) {
+      params.push(String(category).trim());
+      conditions.push(`category = $${params.length}`);
+    }
+    if (popular === '1' || popular === 'true') {
+      conditions.push('is_popular = 1');
+    }
+    if (inStock === '1' || inStock === 'true') {
+      conditions.push('stock > 0');
+    }
+
+    const whereSql = conditions.length
+      ? `WHERE ${conditions.join(' AND ')}`
+      : '';
+    const result = await query(
+      `SELECT * FROM products ${whereSql} ORDER BY id DESC`,
+      params,
     );
-    const like = `%${q.trim()}%`;
-    params.push(like, like, like, like);
+    res.json({ products: result.rows });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '商品の取得に失敗しました' });
   }
-  if (category.trim()) {
-    conditions.push('category = ?');
-    params.push(category.trim());
-  }
-  if (popular === '1' || popular === 'true') {
-    conditions.push('is_popular = 1');
-  }
-  if (inStock === '1' || inStock === 'true') {
-    conditions.push('stock > 0');
-  }
-
-  const whereSql =
-    conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const rows = db
-    .prepare(`SELECT * FROM products ${whereSql} ORDER BY id DESC`)
-    .all(...params);
-  res.json({ products: rows });
 });
 
-// 商品単体取得
-app.get('/api/products/:id', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ error: '不正な商品IDです' });
-  }
-  const product = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-  if (!product) {
-    return res.status(404).json({ error: '商品が見つかりません' });
-  }
-  res.json({ product });
-});
+// [管理画面] 商品登録
+app.post('/api/products', basicAuth, async (req, res) => {
+  try {
+    const {
+      title,
+      price,
+      proper_price,
+      category = 'カフェステッカー',
+      tags = '',
+      stock = 0,
+      is_popular = 0,
+      image_url = '',
+      description = '',
+    } = req.body || {};
 
-// [管理画面] 商品作成
-app.post('/api/products', basicAuth, (req, res) => {
-  const {
-    title,
-    price,
-    proper_price,
-    category = 'カフェステッカー',
-    tags = '',
-    stock = 0,
-    is_popular = 0,
-    image_url = '',
-    description = '',
-  } = req.body;
+    if (
+      !title ||
+      !String(title).trim() ||
+      Number(price) < 0 ||
+      Number.isNaN(Number(price))
+    ) {
+      return res
+        .status(400)
+        .json({ error: '商品名と有効な価格を入力してください' });
+    }
 
-  if (
-    !title ||
-    !String(title).trim() ||
-    Number(price) < 0 ||
-    Number.isNaN(Number(price))
-  ) {
-    return res
-      .status(400)
-      .json({ error: '商品名と有効な価格を入力してください' });
-  }
+    const normalizedProperPrice =
+      proper_price === '' || proper_price === null || proper_price === undefined
+        ? null
+        : Math.round(Number(proper_price));
 
-  const normalizedTags = splitTags(tags).join(', ');
-  const info = db
-    .prepare(
+    const result = await query(
       `
-      INSERT INTO products (title, price, proper_price, category, tags, stock, is_popular, image_url, description)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `,
-    )
-    .run(
-      String(title).trim(),
-      Math.round(Number(price)),
-      proper_price !== '' && proper_price !== null && proper_price !== undefined
-        ? Math.round(Number(proper_price))
-        : null,
-      String(category || 'カフェステッカー').trim(),
-      normalizedTags,
-      Math.max(0, Math.round(Number(stock) || 0)),
-      is_popular ? 1 : 0,
-      String(image_url || '').trim(),
-      String(description || '').trim(),
+      INSERT INTO products
+        (title, price, proper_price, category, tags, stock, is_popular, image_url, description)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING *
+      `,
+      [
+        String(title).trim(),
+        Math.round(Number(price)),
+        normalizedProperPrice,
+        String(category || 'カフェステッカー').trim(),
+        splitTags(tags).join(', '),
+        Math.max(0, Math.round(Number(stock) || 0)),
+        is_popular ? 1 : 0,
+        String(image_url || '').trim(),
+        String(description || '').trim(),
+      ],
     );
-
-  const created = db
-    .prepare('SELECT * FROM products WHERE id = ?')
-    .get(info.lastInsertRowid);
-  res.status(201).json({ product: created });
+    res.status(201).json({ product: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '商品の登録に失敗しました' });
+  }
 });
 
 // [管理画面] 商品更新
-app.put('/api/products/:id', basicAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-  if (!existing) {
-    return res.status(404).json({ error: '商品が見つかりません' });
+app.put('/api/products/:id', basicAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existingRes = await query('SELECT * FROM products WHERE id = $1', [
+      id,
+    ]);
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      return res.status(404).json({ error: '商品が見つかりません' });
+    }
+
+    const b = req.body || {};
+    const title = b.title ?? existing.title;
+    const price = b.price ?? existing.price;
+    const properPriceRaw =
+      b.proper_price !== undefined ? b.proper_price : existing.proper_price;
+    const properPrice =
+      properPriceRaw === '' ||
+      properPriceRaw === null ||
+      properPriceRaw === undefined
+        ? null
+        : Math.round(Number(properPriceRaw));
+    const category = b.category ?? existing.category;
+    const tags = b.tags ?? existing.tags;
+    const stock = b.stock ?? existing.stock;
+    const isPopular =
+      b.is_popular !== undefined ? b.is_popular : existing.is_popular;
+    const imageUrl = b.image_url ?? existing.image_url;
+    const description = b.description ?? existing.description;
+
+    const result = await query(
+      `
+      UPDATE products
+      SET title = $1,
+          price = $2,
+          proper_price = $3,
+          category = $4,
+          tags = $5,
+          stock = $6,
+          is_popular = $7,
+          image_url = $8,
+          description = $9
+      WHERE id = $10
+      RETURNING *
+      `,
+      [
+        String(title).trim(),
+        Math.max(0, Math.round(Number(price))),
+        properPrice,
+        String(category || '未分類').trim(),
+        splitTags(tags).join(', '),
+        Math.max(0, Math.round(Number(stock) || 0)),
+        isPopular ? 1 : 0,
+        String(imageUrl || '').trim(),
+        String(description || '').trim(),
+        id,
+      ],
+    );
+    res.json({ product: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '商品の更新に失敗しました' });
   }
-
-  const {
-    title = existing.title,
-    price = existing.price,
-    proper_price = existing.proper_price,
-    category = existing.category,
-    tags = existing.tags,
-    stock = existing.stock,
-    is_popular = existing.is_popular,
-    image_url = existing.image_url,
-    description = existing.description,
-  } = req.body;
-
-  const normalizedTags = splitTags(tags).join(', ');
-
-  db.prepare(
-    `
-    UPDATE products
-    SET title = ?, price = ?, proper_price = ?, category = ?, tags = ?, stock = ?, is_popular = ?, image_url = ?, description = ?
-    WHERE id = ?
-  `,
-  ).run(
-    String(title).trim(),
-    Math.max(0, Math.round(Number(price))),
-    proper_price !== '' && proper_price !== null && proper_price !== undefined
-      ? Math.round(Number(proper_price))
-      : null,
-    String(category).trim(),
-    normalizedTags,
-    Math.max(0, Math.round(Number(stock) || 0)),
-    is_popular ? 1 : 0,
-    String(image_url).trim(),
-    String(description).trim(),
-    id,
-  );
-
-  const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-  res.json({ product: updated });
 });
 
 // [管理画面] 商品削除
-app.delete('/api/products/:id', basicAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const result = db.prepare('DELETE FROM products WHERE id = ?').run(id);
-  if (result.changes === 0) {
-    return res.status(404).json({ error: '商品が見つかりません' });
+app.delete('/api/products/:id', basicAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const result = await query('DELETE FROM products WHERE id = $1', [id]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: '商品が見つかりません' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '商品の削除に失敗しました' });
   }
-  res.json({ ok: true });
 });
 
-// [管理画面] カテゴリ・タグ一覧取得（集計）
-app.get('/api/taxonomies', basicAuth, (req, res) => {
-  const rows = db.prepare('SELECT category, tags FROM products').all();
-  const catMap = new Map();
-  const tagMap = new Map();
-
-  for (const row of rows) {
-    const cat = String(row.category || '').trim();
-    if (cat) catMap.set(cat, (catMap.get(cat) || 0) + 1);
-
-    for (const tag of splitTags(row.tags)) {
-      tagMap.set(tag, (tagMap.get(tag) || 0) + 1);
+// [管理画面] カテゴリ・タグ集計
+app.get('/api/taxonomies', basicAuth, async (_req, res) => {
+  try {
+    const result = await query('SELECT category, tags FROM products');
+    const catMap = new Map();
+    const tagMap = new Map();
+    for (const row of result.rows) {
+      const cat = String(row.category || '').trim();
+      if (cat) catMap.set(cat, (catMap.get(cat) || 0) + 1);
+      for (const tag of splitTags(row.tags)) {
+        tagMap.set(tag, (tagMap.get(tag) || 0) + 1);
+      }
     }
+    const categories = [...catMap.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+    const tags = [...tagMap.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ja'));
+    res.json({ categories, tags });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '集計に失敗しました' });
   }
-
-  const categories = [...catMap.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-
-  const tags = [...tagMap.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ja'));
-
-  res.json({ categories, tags });
 });
 
 // [管理画面] カテゴリ名称変更・一括削除
-app.patch('/api/taxonomies/categories', basicAuth, (req, res) => {
-  const action = String(req.body?.action || 'rename');
-  const fromName = String(req.body?.from || '').trim();
-  const toName = String(req.body?.to || '未分類').trim();
-
-  if (!fromName) {
-    return res.status(400).json({ error: '対象カテゴリを指定してください' });
+app.patch('/api/taxonomies/categories', basicAuth, async (req, res) => {
+  try {
+    const action = String(req.body?.action || 'rename');
+    const fromName = String(req.body?.from || '').trim();
+    const toName = String(req.body?.to || '未分類').trim();
+    if (!fromName) {
+      return res.status(400).json({ error: '対象カテゴリを指定してください' });
+    }
+    if (action === 'rename' && !toName) {
+      return res
+        .status(400)
+        .json({ error: '新しいカテゴリ名を入力してください' });
+    }
+    const targetCategory = action === 'delete' ? '未分類' : toName;
+    const updatedCount = await withTransaction(async (client) => {
+      const r = await client.query(
+        'UPDATE products SET category = $1 WHERE category = $2',
+        [targetCategory, fromName],
+      );
+      return r.rowCount || 0;
+    });
+    res.json({ ok: true, updatedCount, category: targetCategory });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'カテゴリの更新に失敗しました' });
   }
-  if (action === 'rename' && !toName) {
-    return res
-      .status(400)
-      .json({ error: '新しいカテゴリ名を入力してください' });
-  }
-
-  const targetCategory = action === 'delete' ? '未分類' : toName;
-  const tx = db.transaction(() => {
-    const info = db
-      .prepare('UPDATE products SET category = ? WHERE category = ?')
-      .run(targetCategory, fromName);
-    return info.changes;
-  });
-
-  const updatedCount = tx();
-  res.json({ ok: true, updatedCount, category: targetCategory });
 });
 
 // [管理画面] タグ名称変更・一括削除
-app.patch('/api/taxonomies/tags', basicAuth, (req, res) => {
-  const action = String(req.body?.action || 'rename');
-  const fromTag = String(req.body?.from || '').trim();
-  const toTag = String(req.body?.to || '').trim();
-
-  if (!fromTag) {
-    return res.status(400).json({ error: '対象タグを指定してください' });
-  }
-  if (action === 'rename' && !toTag) {
-    return res.status(400).json({ error: '新しいタグ名を入力してください' });
-  }
-
-  const tx = db.transaction(() => {
-    const rows = db.prepare('SELECT id, tags FROM products').all();
-    const updateStmt = db.prepare('UPDATE products SET tags = ? WHERE id = ?');
-    let updatedCount = 0;
-
-    for (const row of rows) {
-      const currentTags = splitTags(row.tags);
-      if (!currentTags.includes(fromTag)) continue;
-
-      const nextTags = [];
-      for (const t of currentTags) {
-        if (t === fromTag) {
-          if (action === 'rename' && !nextTags.includes(toTag)) {
-            nextTags.push(toTag);
-          }
-        } else if (!nextTags.includes(t)) {
-          nextTags.push(t);
-        }
-      }
-
-      updateStmt.run(nextTags.join(', '), row.id);
-      updatedCount += 1;
+app.patch('/api/taxonomies/tags', basicAuth, async (req, res) => {
+  try {
+    const action = String(req.body?.action || 'rename');
+    const fromTag = String(req.body?.from || '').trim();
+    const toTag = String(req.body?.to || '').trim();
+    if (!fromTag) {
+      return res.status(400).json({ error: '対象タグを指定してください' });
     }
-    return updatedCount;
-  });
+    if (action === 'rename' && !toTag) {
+      return res.status(400).json({ error: '新しいタグ名を入力してください' });
+    }
 
-  const updatedCount = tx();
-  res.json({ ok: true, updatedCount });
+    const updatedCount = await withTransaction(async (client) => {
+      const resRows = await client.query('SELECT id, tags FROM products');
+      let count = 0;
+      for (const row of resRows.rows) {
+        const currentTags = splitTags(row.tags);
+        if (!currentTags.includes(fromTag)) continue;
+        const nextTags = [];
+        for (const t of currentTags) {
+          if (t === fromTag) {
+            if (action === 'rename' && !nextTags.includes(toTag)) {
+              nextTags.push(toTag);
+            }
+          } else if (!nextTags.includes(t)) {
+            nextTags.push(t);
+          }
+        }
+        await client.query('UPDATE products SET tags = $1 WHERE id = $2', [
+          nextTags.join(', '),
+          row.id,
+        ]);
+        count += 1;
+      }
+      return count;
+    });
+    res.json({ ok: true, updatedCount });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'タグの更新に失敗しました' });
+  }
 });
 
 // お知らせ一覧取得
-app.get('/api/notices', (req, res) => {
-  const notices = db.prepare('SELECT * FROM notices ORDER BY id DESC').all();
-  res.json({ notices });
+app.get('/api/notices', async (_req, res) => {
+  try {
+    const result = await query('SELECT * FROM notices ORDER BY id DESC');
+    res.json({ notices: result.rows });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'お知らせの取得に失敗しました' });
+  }
 });
 
-// [管理画面] お知らせ追加
-app.post('/api/notices', basicAuth, (req, res) => {
-  const { published_date, title, body, is_important = 0 } = req.body;
-  if (!title || !String(title).trim() || !body || !String(body).trim()) {
-    return res.status(400).json({ error: '件名と本文を入力してください' });
-  }
-  const dateStr =
-    published_date && String(published_date).trim()
-      ? String(published_date).trim()
-      : new Date().toISOString().slice(0, 10).replace(/-/g, '.');
+// [管理画面] お知らせ登録
+app.post('/api/notices', basicAuth, async (req, res) => {
+  try {
+    const { published_date, title, body, is_important = 0 } = req.body || {};
+    if (!title || !String(title).trim() || !body || !String(body).trim()) {
+      return res.status(400).json({ error: '件名と本文を入力してください' });
+    }
+    const dateStr =
+      published_date && String(published_date).trim()
+        ? String(published_date).trim()
+        : new Date().toISOString().slice(0, 10).replace(/-/g, '.');
 
-  const info = db
-    .prepare(
-      'INSERT INTO notices (published_date, title, body, is_important) VALUES (?, ?, ?, ?)',
-    )
-    .run(
-      dateStr,
-      String(title).trim(),
-      String(body).trim(),
-      is_important ? 1 : 0,
+    const result = await query(
+      `
+      INSERT INTO notices (published_date, title, body, is_important)
+      VALUES ($1, $2, $3, $4)
+      RETURNING *
+      `,
+      [
+        dateStr,
+        String(title).trim(),
+        String(body).trim(),
+        is_important ? 1 : 0,
+      ],
     );
-
-  const notice = db
-    .prepare('SELECT * FROM notices WHERE id = ?')
-    .get(info.lastInsertRowid);
-  res.status(201).json({ notice });
+    res.status(201).json({ notice: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'お知らせの登録に失敗しました' });
+  }
 });
 
 // [管理画面] お知らせ削除
-app.delete('/api/notices/:id', basicAuth, (req, res) => {
-  const id = Number(req.params.id);
-  db.prepare('DELETE FROM notices WHERE id = ?').run(id);
-  res.json({ ok: true });
+app.delete('/api/notices/:id', basicAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const result = await query('DELETE FROM notices WHERE id = $1', [id]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'お知らせが見つかりません' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'お知らせの削除に失敗しました' });
+  }
 });
 
-// 注文作成
+// 注文作成（Stripe Checkout 対応）
 app.post('/api/orders', async (req, res) => {
-  const {
-    customer_name,
-    customer_email,
-    customer_phone = '',
-    customer_address,
-    payment_method,
-    items,
-  } = req.body;
-
-  if (
-    !customer_name ||
-    !customer_email ||
-    !customer_address ||
-    !Array.isArray(items) ||
-    items.length === 0
-  ) {
-    return res
-      .status(400)
-      .json({
-        error: 'お名前・メールアドレス・お届け先・カート商品を確認してください',
-      });
-  }
-
   try {
-    let totalAmount = 0;
-    const normalizedItems = [];
+    const {
+      customer_name,
+      customer_email,
+      customer_phone = '',
+      customer_address,
+      payment_method = 'クレジットカード',
+      items,
+    } = req.body || {};
 
-    for (const item of items) {
-      const productId = Number(item.productId);
-      const qty = Math.max(1, Math.round(Number(item.qty) || 1));
-      const prod = db
-        .prepare('SELECT * FROM products WHERE id = ?')
-        .get(productId);
-
-      if (!prod) {
-        return res
-          .status(400)
-          .json({ error: `商品ID ${productId} が見つかりません` });
-      }
-      if (Number(prod.stock) < qty) {
-        return res
-          .status(400)
-          .json({
-            error: `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
-          });
-      }
-
-      totalAmount += Number(prod.price) * qty;
-      normalizedItems.push({
-        productId: prod.id,
-        title: prod.title,
-        price: Number(prod.price),
-        qty,
+    if (
+      !customer_name ||
+      !customer_email ||
+      !customer_address ||
+      !Array.isArray(items) ||
+      items.length === 0
+    ) {
+      return res.status(400).json({
+        error: 'お名前・メールアドレス・お届け先・カート商品を確認してください',
       });
     }
 
-    const orderNumber = generateUniqueOrderNumber();
-    const info = db
-      .prepare(
+    const orderResult = await withTransaction(async (client) => {
+      let totalAmount = 0;
+      const normalizedItems = [];
+
+      for (const item of items) {
+        const productId = Number(item.productId);
+        const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+        const prodRes = await client.query(
+          'SELECT id, title, price, stock FROM products WHERE id = $1 FOR UPDATE',
+          [productId],
+        );
+        const prod = prodRes.rows[0];
+        if (!prod) {
+          throw new Error(`商品ID ${productId} が見つかりません`);
+        }
+        if (Number(prod.stock) < qty) {
+          throw new Error(
+            `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
+          );
+        }
+        totalAmount += Number(prod.price) * qty;
+        normalizedItems.push({
+          productId: prod.id,
+          title: prod.title,
+          price: Number(prod.price),
+          qty,
+        });
+      }
+
+      const orderNumber = await generateUniqueOrderNumber(client);
+      const useStripe =
+        Boolean(STRIPE_SECRET_KEY) && payment_method === 'クレジットカード';
+      const initialStatus = useStripe ? '支払い待ち' : '新規注文';
+
+      const insertRes = await client.query(
         `
         INSERT INTO orders (
           order_number, customer_name, customer_email, customer_phone, customer_address,
           payment_method, total_amount, items_json, status, stock_deducted
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '支払い待ち', 0)
-      `,
-      )
-      .run(
-        orderNumber,
-        String(customer_name).trim(),
-        String(customer_email).trim(),
-        String(customer_phone || '').trim(),
-        String(customer_address).trim(),
-        String(payment_method || 'クレジットカード').trim(),
-        totalAmount,
-        JSON.stringify(normalizedItems),
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0)
+        RETURNING *
+        `,
+        [
+          orderNumber,
+          String(customer_name).trim(),
+          String(customer_email).trim(),
+          String(customer_phone || '').trim(),
+          String(customer_address).trim(),
+          String(payment_method).trim(),
+          totalAmount,
+          JSON.stringify(normalizedItems),
+          initialStatus,
+        ],
       );
 
-    const orderId = Number(info.lastInsertRowid);
-    const baseUrl = getBaseUrl(req);
-    const session = await createStripeCheckoutSession({
-      orderId,
-      orderNumber,
-      items: normalizedItems,
-      customerEmail: customer_email,
-      baseUrl,
+      return { order: insertRes.rows[0], normalizedItems, useStripe };
     });
 
-    db.prepare('UPDATE orders SET stripe_session_id = ? WHERE id = ?').run(
-      session.id,
-      orderId,
-    );
+    const { order, normalizedItems, useStripe } = orderResult;
 
-    res.status(201).json({
-      order: {
-        id: orderId,
-        orderNumber,
-        totalAmount,
+    if (useStripe) {
+      const baseUrl = getBaseUrl(req);
+      const session = await createStripeCheckoutSession({
+        orderId: order.id,
+        orderNumber: order.order_number,
         items: normalizedItems,
-        status: '支払い待ち',
+        customerEmail: customer_email,
+        baseUrl,
+      });
+
+      await query('UPDATE orders SET stripe_session_id = $1 WHERE id = $2', [
+        session.id,
+        order.id,
+      ]);
+
+      return res.status(201).json({
+        order: {
+          id: order.id,
+          orderNumber: order.order_number,
+          totalAmount: order.total_amount,
+          items: normalizedItems,
+          status: order.status,
+        },
+        checkoutUrl: session.url,
+      });
+    }
+
+    await finalizePaidOrderTx(order.id, '');
+    return res.status(201).json({
+      order: {
+        id: order.id,
+        orderNumber: order.order_number,
+        totalAmount: order.total_amount,
+        items: normalizedItems,
+        status: '新規注文',
       },
-      checkoutUrl: session.url,
     });
   } catch (err) {
-    res.status(400).json({ error: err.message || '注文処理に失敗しました' });
+    console.error(err);
+    res.status(400).json({ error: err.message || '注文の作成に失敗しました' });
   }
 });
 
-// Stripe 決済完了確認
-app.post('/api/orders/confirm-checkout', async (req, res) => {
-  const orderId = Number(req.body?.order_id);
-  const sessionId = String(req.body?.session_id || '').trim();
-
-  if (!Number.isInteger(orderId) || orderId <= 0 || !sessionId) {
-    return res
-      .status(400)
-      .json({ error: '注文情報または決済セッションが不足しています' });
-  }
-
+// Stripe 決済完了確認（リダイレクト復帰時の在庫減算フォールバック）
+app.post('/api/orders/confirm-stripe', async (req, res) => {
   try {
-    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    const orderId = Number(req.body?.orderId || 0);
+    const sessionId = String(req.body?.sessionId || '').trim();
+    if (!orderId || !sessionId) {
+      return res.status(400).json({ error: '注文IDとセッションIDが必要です' });
+    }
+
+    const orderRes = await query('SELECT * FROM orders WHERE id = $1', [
+      orderId,
+    ]);
+    const order = orderRes.rows[0];
     if (!order) {
       return res.status(404).json({ error: '注文が見つかりません' });
     }
-
     if (Number(order.stock_deducted) === 1) {
       return res.json({
         ok: true,
@@ -893,7 +852,7 @@ app.post('/api/orders/confirm-checkout', async (req, res) => {
       });
     }
 
-    const result = finalizePaidOrderTx(orderId, session.id);
+    const result = await finalizePaidOrderTx(orderId, session.id);
     return res.json({ ok: true, paid: true, ...result });
   } catch (err) {
     return res
@@ -902,71 +861,79 @@ app.post('/api/orders/confirm-checkout', async (req, res) => {
   }
 });
 
-// [管理画面] 注文一覧取得
-app.get('/api/orders', basicAuth, (req, res) => {
-  const { status = '', q = '', sort = 'newest' } = req.query;
-  const conditions = [];
-  const params = [];
+// [管理画面] 注文一覧取得（検索・フィルタ・並び順対応）
+app.get('/api/orders', basicAuth, async (req, res) => {
+  try {
+    const { status = '', q = '', sort = 'newest' } = req.query;
+    const conditions = [];
+    const params = [];
 
-  if (status && status !== 'all' && status !== 'すべて') {
-    conditions.push('status = ?');
-    params.push(String(status).trim());
-  }
+    if (status && status !== 'all' && status !== 'すべて') {
+      params.push(String(status).trim());
+      conditions.push(`status = $${params.length}`);
+    }
+    if (q && String(q).trim()) {
+      params.push(`%${String(q).trim()}%`);
+      const idx = params.length;
+      conditions.push(
+        `(order_number ILIKE $${idx} OR CAST(id AS TEXT) ILIKE $${idx} OR customer_name ILIKE $${idx} OR customer_phone ILIKE $${idx} OR customer_email ILIKE $${idx} OR items_json ILIKE $${idx})`,
+      );
+    }
 
-  if (q && String(q).trim()) {
-    const like = `%${String(q).trim()}%`;
-    conditions.push(`(
-      order_number LIKE ?
-      OR CAST(id AS TEXT) LIKE ?
-      OR customer_name LIKE ?
-      OR customer_phone LIKE ?
-      OR customer_email LIKE ?
-      OR items_json LIKE ?
-    )`);
-    params.push(like, like, like, like, like, like);
-  }
+    const orderBySql =
+      sort === 'oldest'
+        ? 'ORDER BY created_at ASC, id ASC'
+        : sort === 'priority'
+          ? "ORDER BY CASE WHEN status IN ('発送済', 'キャンセル') THEN 1 ELSE 0 END ASC, created_at ASC, id ASC"
+          : 'ORDER BY created_at DESC, id DESC';
 
-  const orderBySql =
-    sort === 'oldest'
-      ? 'ORDER BY datetime(created_at) ASC, id ASC'
-      : sort === 'priority'
-        ? `ORDER BY CASE WHEN status IN ('発送済', 'キャンセル') THEN 1 ELSE 0 END ASC, datetime(created_at) ASC, id ASC`
-        : 'ORDER BY datetime(created_at) DESC, id DESC';
+    const whereSql = conditions.length
+      ? `WHERE ${conditions.join(' AND ')}`
+      : '';
+    const result = await query(
+      `SELECT * FROM orders ${whereSql} ${orderBySql}`,
+      params,
+    );
 
-  const whereSql =
-    conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const orders = db
-    .prepare(`SELECT * FROM orders ${whereSql} ${orderBySql}`)
-    .all(...params)
-    .map((row) => ({
+    const orders = result.rows.map((row) => ({
       ...row,
       order_number: row.order_number || `CH-${String(row.id).padStart(6, '0')}`,
       customer_phone: row.customer_phone || '',
       items: JSON.parse(row.items_json || '[]'),
     }));
-
-  res.json({ orders });
+    res.json({ orders });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '注文の取得に失敗しました' });
+  }
 });
 
 // [管理画面] 注文ステータス更新
-app.patch('/api/orders/:id', basicAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const { status } = req.body;
-  if (!status) {
-    return res.status(400).json({ error: 'ステータスを指定してください' });
+app.patch('/api/orders/:id', basicAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const status = String(req.body?.status || '').trim();
+    if (!status) {
+      return res.status(400).json({ error: 'ステータスを指定してください' });
+    }
+    const result = await query(
+      'UPDATE orders SET status = $1 WHERE id = $2 RETURNING *',
+      [status, id],
+    );
+    if (!result.rows[0]) {
+      return res.status(404).json({ error: '注文が見つかりません' });
+    }
+    res.json({ ok: true, order: result.rows[0] });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: '注文の更新に失敗しました' });
   }
-  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(
-    String(status),
-    id,
-  );
-  res.json({ ok: true });
 });
 
-app.get('/admin', basicAuth, (req, res) => {
+app.get('/admin', basicAuth, (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
-
-app.get('/design', basicAuth, (req, res) => {
+app.get('/design', basicAuth, (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'design.html'));
 });
 

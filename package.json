@@ -1,6 +1,13 @@
 {
+  "name": "chana-store",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
-    "express": "^5.3.0"
+    "@supabase/supabase-js": "^2.120.1",
+    "express": "^4.21.1",
+    "pg": "^8.13.1"
   }
 }
