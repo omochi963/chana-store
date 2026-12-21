@@ -352,7 +352,6 @@ app.put('/api/settings', basicAuth, async (req, res) => {
     console.error('PUT /api/settings error:', err);
     res.status(500).json({
       error: '設定の保存に失敗しました',
-      detail: err.message,
     });
   }
 });
