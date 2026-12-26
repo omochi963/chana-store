@@ -6,41 +6,71 @@
     <title>ショップのデザイン画面｜ちゃなすとあ</title>
     <link rel="stylesheet" href="/css/style.css" />
     <style>
-      .design-wrap,
-      .design-wrap * {
+      .admin-shell,
+      .admin-shell * {
         box-sizing: border-box;
       }
-
-      .design-wrap {
-        max-width: 1120px;
-        margin: 28px auto 64px;
+      .admin-shell {
+        max-width: 1240px;
+        margin: 24px auto 64px;
         padding: 0 18px;
+        display: grid;
+        grid-template-columns: 228px minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
       }
-
-      .admin-nav-tabs {
+      .admin-sidebar {
+        position: sticky;
+        top: 20px;
         display: flex;
-        gap: 10px;
-        margin-bottom: 18px;
-        flex-wrap: wrap;
-      }
-
-      .admin-nav-tab {
-        padding: 8px 16px;
-        border-radius: 999px;
-        border: 1px solid var(--border-soft);
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px;
         background: var(--bg-card);
+        border: 1px solid var(--border-soft);
+        border-radius: var(--radius-md);
+      }
+      .admin-sidebar__title {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--ink-muted);
+        padding: 2px 8px 6px;
+      }
+      .admin-tab-btn {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid transparent;
+        background: transparent;
         color: var(--ink-espresso);
-        text-decoration: none;
+        font-family: inherit;
         font-size: 13px;
         font-weight: 700;
+        text-align: left;
+        cursor: pointer;
+        text-decoration: none;
       }
-
-      .admin-nav-tab.is-active {
+      .admin-tab-btn:hover {
+        background: var(--bg-soft, #f5efe6);
+      }
+      .admin-tab-btn.is-active {
         background: var(--accent-caramel);
         color: #fff;
-        border-color: var(--accent-caramel);
       }
-
+      .admin-sidebar__divider {
+        height: 1px;
+        margin: 6px 4px;
+        background: var(--border-soft);
+      }
+      .admin-main {
+        display: grid;
+        gap: 20px;
+        min-width: 0;
+      }
       .admin-card {
         background: var(--bg-card);
         border: 1px solid var(--border-soft);
@@ -48,7 +78,31 @@
         padding: 20px;
         width: 100%;
       }
-
+      @media (max-width: 860px) {
+        .admin-shell {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 12px;
+        }
+        .admin-sidebar {
+          position: static;
+          flex-direction: row;
+          overflow-x: auto;
+          align-items: center;
+          padding: 8px;
+        }
+        .admin-sidebar__title,
+        .admin-sidebar__divider {
+          display: none;
+        }
+        .admin-tab-btn {
+          width: auto;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+      }
+      .design-section {
+        scroll-margin-top: 24px;
+      }
       .admin-upload-box {
         display: grid;
         gap: 10px;
@@ -58,7 +112,6 @@
         background: var(--bg-cream);
         width: 100%;
       }
-
       .admin-upload-row {
         display: flex;
         gap: 10px;
@@ -66,13 +119,11 @@
         flex-wrap: wrap;
         width: 100%;
       }
-
       .admin-upload-row input[type='file'] {
         flex: 1 1 240px;
         min-width: 0;
         max-width: 100%;
       }
-
       .btn-sm {
         padding: 5px 10px;
         font-size: 12px;
@@ -82,14 +133,12 @@
         cursor: pointer;
         flex-shrink: 0;
       }
-
-      .design-wrap .chana-form-input,
-      .design-wrap .chana-filter-select {
+      .admin-main .chana-form-input,
+      .admin-main .chana-filter-select {
         width: 100%;
         max-width: 100%;
         min-width: 0;
       }
-
       .admin-preview-img {
         display: block;
         width: 100%;
@@ -100,7 +149,6 @@
         background: #fff;
         object-fit: contain;
       }
-
       .admin-preview-header {
         display: block;
         width: 100%;
@@ -110,7 +158,6 @@
         border: 1px solid var(--line-soft);
         object-fit: cover;
       }
-
       .admin-preview-banner {
         display: block;
         width: 100%;
@@ -120,32 +167,27 @@
         border: 1px solid var(--line-soft);
         object-fit: cover;
       }
-
       .design-grid-2 {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
         align-items: stretch;
       }
-
       @media (max-width: 768px) {
         .design-grid-2 {
           grid-template-columns: minmax(0, 1fr);
         }
       }
-
       .design-field {
         display: grid;
         gap: 6px;
         min-width: 0;
       }
-
       .design-field label {
         font-size: 12px;
         font-weight: 700;
         color: var(--ink-espresso);
       }
-
       .icon-sample-row {
         display: flex;
         align-items: center;
@@ -157,7 +199,6 @@
         width: 100%;
         flex-wrap: wrap;
       }
-
       .icon-preview-circle {
         display: inline-flex;
         align-items: center;
@@ -170,317 +211,355 @@
     </style>
   </head>
   <body>
-    <main class="design-wrap">
-      <nav class="admin-nav-tabs" aria-label="管理画面メニュー">
-        <a href="/admin" class="admin-nav-tab">ショップ管理画面</a>
-        <a href="/design" class="admin-nav-tab is-active"
-          >ショップのデザイン画面</a
+    <div class="admin-shell">
+      <aside class="admin-sidebar" aria-label="デザイン画面メニュー">
+        <div class="admin-sidebar__title">DESIGN MENU</div>
+        <a class="admin-tab-btn" href="/admin">注文・商品管理</a>
+        <a class="admin-tab-btn is-active" href="/design" aria-current="page">
+          デザイン設定
+        </a>
+        <div class="admin-sidebar__divider"></div>
+        <button
+          type="button"
+          class="admin-tab-btn"
+          data-design-jump="sec-design-images"
         >
-      </nav>
+          ロゴ・バナー画像
+        </button>
+        <button
+          type="button"
+          class="admin-tab-btn"
+          data-design-jump="sec-design-layout"
+        >
+          余白・サイズ設定
+        </button>
+        <button
+          type="button"
+          class="admin-tab-btn"
+          data-design-jump="sec-design-icons"
+        >
+          アイコン設定
+        </button>
+        <div class="admin-sidebar__divider"></div>
+        <a class="admin-tab-btn" href="/">ストアを見る</a>
+      </aside>
 
-      <form id="design-form" style="display: grid; gap: 18px">
-        <!-- 1. 画像アップロード（ロゴ・ヘッダー画像・トップバナー） -->
-        <section class="admin-card">
-          <h1 style="margin: 0 0 14px; font-size: 20px">
-            画像アップロード（ロゴ・ヘッダー・バナー）
-          </h1>
-          <div style="display: grid; gap: 14px">
-            <div class="admin-upload-box">
-              <strong>ショップロゴ画像（空欄時はテキスト表示）</strong>
-              <div class="admin-upload-row">
-                <input id="design-logo-file" type="file" accept="image/*" />
-                <button type="button" id="design-logo-clear" class="btn-sm">
-                  クリア
-                </button>
-              </div>
-              <input
-                id="design-logo-url"
-                class="chana-form-input"
-                type="text"
-                placeholder="ロゴ画像URL または /uploads/..."
-              />
-              <img
-                id="design-logo-preview"
-                class="admin-preview-img"
-                alt="ロゴプレビュー"
-                hidden
-              />
-            </div>
-
-            <div class="admin-upload-box">
-              <strong>ヘッダー背景画像（任意）</strong>
-              <div class="admin-upload-row">
-                <input
-                  id="design-header-img-file"
-                  type="file"
-                  accept="image/*"
+      <main class="admin-main">
+        <form id="design-form" class="admin-main">
+          <section id="sec-design-images" class="admin-card design-section">
+            <h1 style="margin: 0 0 14px; font-size: 20px">
+              ショップのデザイン画面（ロゴ・ヘッダー・バナー）
+            </h1>
+            <div style="display: grid; gap: 14px">
+              <div class="admin-upload-box">
+                <div class="design-field">
+                  <label for="design-logo-file">ロゴ画像（ファイル選択）</label>
+                  <div class="admin-upload-row">
+                    <input
+                      id="design-logo-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                    />
+                    <button
+                      id="design-logo-upload-btn"
+                      type="button"
+                      class="btn-sm"
+                    >
+                      ロゴをアップロード
+                    </button>
+                  </div>
+                </div>
+                <div class="design-field">
+                  <label for="design-logo-url">ロゴ画像URL</label>
+                  <input
+                    id="design-logo-url"
+                    name="logo_url"
+                    type="text"
+                    class="chana-form-input"
+                    placeholder="https://..."
+                  />
+                </div>
+                <img
+                  id="design-logo-preview"
+                  class="admin-preview-img"
+                  alt="ロゴプレビュー"
                 />
-                <button
-                  type="button"
-                  id="design-header-img-clear"
-                  class="btn-sm"
+              </div>
+
+              <div class="admin-upload-box">
+                <div class="design-field">
+                  <label for="design-header-file"
+                    >ヘッダー背景画像（ファイル選択）</label
+                  >
+                  <div class="admin-upload-row">
+                    <input
+                      id="design-header-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                    />
+                    <button
+                      id="design-header-upload-btn"
+                      type="button"
+                      class="btn-sm"
+                    >
+                      ヘッダー画像をアップロード
+                    </button>
+                  </div>
+                </div>
+                <div class="design-field">
+                  <label for="design-header-url">ヘッダー背景画像URL</label>
+                  <input
+                    id="design-header-url"
+                    name="header_image_url"
+                    type="text"
+                    class="chana-form-input"
+                    placeholder="https://..."
+                  />
+                </div>
+                <img
+                  id="design-header-preview"
+                  class="admin-preview-header"
+                  alt="ヘッダープレビュー"
+                />
+              </div>
+
+              <div class="admin-upload-box">
+                <div class="design-field">
+                  <label for="design-banner-file"
+                    >ヒーローバナー画像（ファイル選択）</label
+                  >
+                  <div class="admin-upload-row">
+                    <input
+                      id="design-banner-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                    />
+                    <button
+                      id="design-banner-upload-btn"
+                      type="button"
+                      class="btn-sm"
+                    >
+                      バナーをアップロード
+                    </button>
+                  </div>
+                </div>
+                <div class="design-field">
+                  <label for="design-banner-url">ヒーローバナー画像URL</label>
+                  <input
+                    id="design-banner-url"
+                    name="banner_url"
+                    type="text"
+                    class="chana-form-input"
+                    placeholder="https://..."
+                  />
+                </div>
+                <img
+                  id="design-banner-preview"
+                  class="admin-preview-banner"
+                  alt="バナープレビュー"
+                />
+              </div>
+
+              <div class="design-field">
+                <label for="design-banner-text">バナーキャッチコピー</label>
+                <input
+                  id="design-banner-text"
+                  name="banner_text"
+                  type="text"
+                  class="chana-form-input"
+                  placeholder="例：ほっとひと息つくカフェ時間と、手描きのぬくもり。"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section id="sec-design-layout" class="admin-card design-section">
+            <h2 style="margin: 0 0 12px; font-size: 18px">余白・サイズ設定</h2>
+            <div class="design-grid-2">
+              <div class="design-field">
+                <label for="design-logo-desktop">ロゴ高さ（PC / px）</label>
+                <input
+                  id="design-logo-desktop"
+                  name="logo_desktop"
+                  type="number"
+                  class="chana-form-input"
+                  min="32"
+                  max="160"
+                />
+              </div>
+              <div class="design-field">
+                <label for="design-header-padding-v"
+                  >ヘッダー上下余白（px）</label
                 >
-                  クリア
-                </button>
+                <input
+                  id="design-header-padding-v"
+                  name="header_padding_v"
+                  type="number"
+                  class="chana-form-input"
+                  min="4"
+                  max="48"
+                />
               </div>
-              <input
-                id="design-header-img-url"
-                class="chana-form-input"
-                type="text"
-                placeholder="ヘッダー背景画像URL または /uploads/..."
-              />
-              <img
-                id="design-header-img-preview"
-                class="admin-preview-header"
-                alt="ヘッダー画像プレビュー"
-                hidden
-              />
-            </div>
-
-            <div class="admin-upload-box">
-              <strong>トップバナー画像</strong>
-              <div class="admin-upload-row">
-                <input id="design-banner-file" type="file" accept="image/*" />
+              <div class="design-field">
+                <label for="design-banner-height-desktop"
+                  >バナー高さ（PC / px）</label
+                >
+                <input
+                  id="design-banner-height-desktop"
+                  name="banner_height_desktop"
+                  type="number"
+                  class="chana-form-input"
+                  min="140"
+                  max="640"
+                />
               </div>
-              <input
-                id="design-banner-url"
-                class="chana-form-input"
-                type="text"
-                placeholder="トップバナー画像URL または /uploads/..."
-              />
-              <img
-                id="design-banner-preview"
-                class="admin-preview-banner"
-                alt="トップバナープレビュー"
-                hidden
-              />
+              <div class="design-field">
+                <label for="design-banner-height-mobile"
+                  >バナー高さ（スマホ / px）</label
+                >
+                <input
+                  id="design-banner-height-mobile"
+                  name="banner_height_mobile"
+                  type="number"
+                  class="chana-form-input"
+                  min="120"
+                  max="480"
+                />
+              </div>
+              <div class="design-field">
+                <label for="design-main-max-width"
+                  >コンテンツ最大幅（px）</label
+                >
+                <input
+                  id="design-main-max-width"
+                  name="main_max_width"
+                  type="number"
+                  class="chana-form-input"
+                  min="720"
+                  max="1440"
+                />
+              </div>
+              <div class="design-field">
+                <label for="design-section-gap">セクション間隔（px）</label>
+                <input
+                  id="design-section-gap"
+                  name="section_gap"
+                  type="number"
+                  class="chana-form-input"
+                  min="12"
+                  max="96"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section id="sec-design-icons" class="admin-card design-section">
+            <h2 style="margin: 0 0 12px; font-size: 18px">アイコン設定</h2>
+            <div class="design-grid-2">
+              <div class="design-field">
+                <label for="design-cart-style">カートアイコン種別</label>
+                <select
+                  id="design-cart-style"
+                  name="cart_icon_style"
+                  class="chana-filter-select"
+                >
+                  <option value="cart">カート</option>
+                  <option value="bag">バッグ</option>
+                  <option value="basket">バスケット</option>
+                </select>
+              </div>
+              <div class="design-field">
+                <label for="design-search-style">検索アイコン種別</label>
+                <select
+                  id="design-search-style"
+                  name="search_icon_style"
+                  class="chana-filter-select"
+                >
+                  <option value="loupe">虫眼鏡</option>
+                  <option value="loupe-plus">虫眼鏡（太線）</option>
+                </select>
+              </div>
+              <div class="design-field">
+                <label for="design-icon-btn-size"
+                  >アイコンボタンサイズ（px）</label
+                >
+                <input
+                  id="design-icon-btn-size"
+                  name="icon_btn_size"
+                  type="number"
+                  class="chana-form-input"
+                  min="24"
+                  max="64"
+                />
+              </div>
+              <div class="design-field">
+                <label for="design-icon-size">アイコン線画サイズ（px）</label>
+                <input
+                  id="design-icon-size"
+                  name="icon_size"
+                  type="number"
+                  class="chana-form-input"
+                  min="12"
+                  max="40"
+                />
+              </div>
             </div>
 
-            <div class="design-field">
-              <label for="design-banner-text">トップバナー重ね文字</label>
-              <input
-                id="design-banner-text"
-                class="chana-form-input"
-                type="text"
-                placeholder="ほっとひと息つくカフェ時間と、手描きのぬくもり。"
-              />
-            </div>
-          </div>
-        </section>
-
-        <!-- 2. カートマーク・検索マークの見た目とサイズ -->
-        <section class="admin-card">
-          <h2 style="margin: 0 0 14px; font-size: 18px">
-            カートマーク・検索マーク設定
-          </h2>
-          <div class="design-grid-2">
-            <div class="design-field">
-              <label for="design-cart-style">カートマークのデザイン</label>
-              <select id="design-cart-style" class="chana-filter-select">
-                <option value="cart">カート型（標準）</option>
-                <option value="bag">ショッピングバッグ型</option>
-                <option value="basket">バスケット型</option>
-              </select>
-            </div>
-
-            <div class="design-field">
-              <label for="design-search-style">検索マークのデザイン</label>
-              <select id="design-search-style" class="chana-filter-select">
-                <option value="loupe">虫眼鏡（標準）</option>
-                <option value="loupe-plus">虫眼鏡（シンプル太線）</option>
-              </select>
-            </div>
-
-            <div class="design-field">
-              <label for="design-icon-btn-size"
-                >アイコンボタン丸枠サイズ（px）</label
+            <div class="icon-sample-row" style="margin-top: 12px">
+              <span
+                id="design-cart-preview"
+                class="icon-preview-circle"
+                style="width: 36px; height: 36px"
+              ></span>
+              <span
+                id="design-search-preview"
+                class="icon-preview-circle"
+                style="width: 36px; height: 36px"
+              ></span>
+              <span style="font-size: 12px; color: var(--ink-muted)"
+                >プレビュー表示</span
               >
-              <input
-                id="design-icon-btn-size"
-                class="chana-form-input"
-                type="number"
-                min="28"
-                max="64"
-                step="1"
-                value="36"
-              />
             </div>
 
-            <div class="design-field">
-              <label for="design-icon-size">マーク自体のサイズ（px）</label>
-              <input
-                id="design-icon-size"
-                class="chana-form-input"
-                type="number"
-                min="14"
-                max="36"
-                step="1"
-                value="18"
-              />
-            </div>
-          </div>
-
-          <div style="margin-top: 12px" class="icon-sample-row">
-            <span
-              id="preview-cart-btn"
-              class="icon-preview-circle"
-              style="width: 36px; height: 36px"
-            >
-              <svg
-                id="preview-cart-svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.1"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <circle cx="9" cy="20" r="1.5"></circle>
-                <circle cx="18" cy="20" r="1.5"></circle>
-                <path
-                  d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"
-                ></path>
-              </svg>
-            </span>
-            <span
-              id="preview-search-btn"
-              class="icon-preview-circle"
+            <div
               style="
-                width: 36px;
-                height: 36px;
-                background: var(--accent-caramel);
-                color: #fff;
+                display: flex;
+                gap: 10px;
+                flex-wrap: wrap;
+                margin-top: 16px;
               "
             >
-              <svg
-                id="preview-search-svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
+              <button
+                type="submit"
+                id="design-save-btn"
+                class="chana-primary-btn"
+                style="width: auto; padding: 0 24px"
               >
-                <circle cx="11" cy="11" r="7"></circle>
-                <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
-              </svg>
-            </span>
-            <span style="font-size: 12px; color: var(--ink-muted)"
-              >※入力するとマークとサイズを即時プレビューします</span
-            >
-          </div>
-        </section>
-
-        <!-- 3. ヘッダー画像・各エリアのサイズ設定 -->
-        <section class="admin-card">
-          <h2 style="margin: 0 0 14px; font-size: 18px">
-            ヘッダー画像・エリアサイズ設定
-          </h2>
-          <div class="design-grid-2">
-            <div class="design-field">
-              <label for="design-header-padding-v"
-                >ヘッダー上下余白（px）</label
-              >
-              <input
-                id="design-header-padding-v"
-                class="chana-form-input"
-                type="number"
-                min="4"
-                max="40"
-                step="1"
-                value="8"
-              />
+                デザイン設定を保存
+              </button>
+              <button type="button" id="design-reset-btn" class="chana-sub-btn">
+                初期値に戻す
+              </button>
             </div>
+          </section>
+        </form>
+      </main>
+    </div>
 
-            <div class="design-field">
-              <label for="design-logo-desktop">PCロゴ最大高さ（px）</label>
-              <input
-                id="design-logo-desktop"
-                class="chana-form-input"
-                type="number"
-                min="32"
-                max="140"
-                step="1"
-                value="66"
-              />
-            </div>
-
-            <div class="design-field">
-              <label for="design-banner-height-desktop"
-                >PCトップバナー高さ（px）</label
-              >
-              <input
-                id="design-banner-height-desktop"
-                class="chana-form-input"
-                type="number"
-                min="140"
-                max="640"
-                step="10"
-                value="320"
-              />
-            </div>
-
-            <div class="design-field">
-              <label for="design-banner-height-mobile"
-                >スマホトップバナー高さ（px）</label
-              >
-              <input
-                id="design-banner-height-mobile"
-                class="chana-form-input"
-                type="number"
-                min="120"
-                max="420"
-                step="10"
-                value="200"
-              />
-            </div>
-
-            <div class="design-field">
-              <label for="design-main-max-width"
-                >メインエリア最大幅（px）</label
-              >
-              <input
-                id="design-main-max-width"
-                class="chana-form-input"
-                type="number"
-                min="720"
-                max="1600"
-                step="20"
-                value="1120"
-              />
-            </div>
-
-            <div class="design-field">
-              <label for="design-section-gap">セクション下余白（px）</label>
-              <input
-                id="design-section-gap"
-                class="chana-form-input"
-                type="number"
-                min="12"
-                max="80"
-                step="2"
-                value="34"
-              />
-            </div>
-          </div>
-        </section>
-
-        <div>
-          <button
-            type="submit"
-            class="chana-primary-btn"
-            style="width: auto; padding: 0 28px"
-          >
-            デザイン設定を保存
-          </button>
-        </div>
-      </form>
-    </main>
-
+    <script>
+      document.querySelectorAll('[data-design-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-design-jump');
+          const el = document.getElementById(targetId);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+          document.querySelectorAll('[data-design-jump]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+          });
+        });
+      });
+    </script>
     <script src="/js/design.js"></script>
   </body>
 </html>
