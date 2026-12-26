@@ -14,6 +14,49 @@
     return '¥' + Number(n || 0).toLocaleString('ja-JP');
   }
 
+  function initAdminTabs() {
+    const buttons = [...document.querySelectorAll('[data-admin-tab]')];
+    const panels = [...document.querySelectorAll('[data-admin-panel]')];
+    if (!buttons.length || !panels.length) return;
+
+    function activateTab(tabName, updateHash = true) {
+      const valid = panels.some(
+        (p) => p.getAttribute('data-admin-panel') === tabName,
+      );
+      const target = valid ? tabName : 'orders';
+
+      buttons.forEach((btn) => {
+        const active = btn.getAttribute('data-admin-tab') === target;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+
+      panels.forEach((panel) => {
+        const match = panel.getAttribute('data-admin-panel') === target;
+        panel.hidden = !match;
+      });
+
+      if (updateHash) {
+        history.replaceState(null, '', `#tab=${target}`);
+      }
+    }
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activateTab(btn.getAttribute('data-admin-tab'));
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('[data-edit-id]')) {
+        activateTab('products');
+      }
+    });
+
+    const match = window.location.hash.match(/^#tab=([a-z0-9_-]+)$/i);
+    activateTab(match ? match[1] : 'orders', false);
+  }
+
   function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -813,6 +856,7 @@
       exportOrdersPdf(currentFilteredOrders),
     );
 
+  initAdminTabs();
   bindProductImageUploader();
   loadProducts();
   loadTaxonomies();
