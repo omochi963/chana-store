@@ -31,6 +31,24 @@
       '<circle cx="11" cy="11" r="7.5" stroke-width="2.6"></circle><line x1="20.5" y1="20.5" x2="16.5" y2="16.5" stroke-width="2.6"></line>',
   };
 
+  function getEl(...ids) {
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function setVal(value, ...ids) {
+    const el = getEl(...ids);
+    if (el) el.value = value ?? '';
+  }
+
+  function getVal(fallback, ...ids) {
+    const el = getEl(...ids);
+    return el ? el.value : fallback;
+  }
+
   function updatePreview(imgEl, url) {
     if (!imgEl) return;
     const clean = String(url || '').trim();
@@ -44,19 +62,19 @@
   }
 
   function updateIconPreview() {
-    const cartStyle = document.getElementById('design-cart-style').value;
-    const searchStyle = document.getElementById('design-search-style').value;
+    const cartStyle = getVal('cart', 'design-cart-style');
+    const searchStyle = getVal('loupe', 'design-search-style');
     const btnSize = Math.max(
       24,
-      Number(document.getElementById('design-icon-btn-size').value) || 36,
+      Number(getVal('36', 'design-icon-btn-size')) || 36,
     );
     const iconSize = Math.max(
       12,
-      Number(document.getElementById('design-icon-size').value) || 18,
+      Number(getVal('18', 'design-icon-size')) || 18,
     );
 
-    const cartBtn = document.getElementById('preview-cart-btn');
-    const searchBtn = document.getElementById('preview-search-btn');
+    const cartBtn = getEl('preview-cart-btn', 'design-cart-preview');
+    const searchBtn = getEl('preview-search-btn', 'design-search-preview');
     const cartSvg = document.getElementById('preview-cart-svg');
     const searchSvg = document.getElementById('preview-search-svg');
 
@@ -68,15 +86,21 @@
       searchBtn.style.width = `${btnSize}px`;
       searchBtn.style.height = `${btnSize}px`;
     }
+
     if (cartSvg) {
       cartSvg.setAttribute('width', String(iconSize));
       cartSvg.setAttribute('height', String(iconSize));
       cartSvg.innerHTML = CART_SVGS[cartStyle] || CART_SVGS.cart;
+    } else if (cartBtn) {
+      cartBtn.innerHTML = `<svg viewBox="0 0 24 24" width="${iconSize}" height="${iconSize}" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CART_SVGS[cartStyle] || CART_SVGS.cart}</svg>`;
     }
+
     if (searchSvg) {
       searchSvg.setAttribute('width', String(iconSize));
       searchSvg.setAttribute('height', String(iconSize));
       searchSvg.innerHTML = SEARCH_SVGS[searchStyle] || SEARCH_SVGS.loupe;
+    } else if (searchBtn) {
+      searchBtn.innerHTML = `<svg viewBox="0 0 24 24" width="${iconSize}" height="${iconSize}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SEARCH_SVGS[searchStyle] || SEARCH_SVGS.loupe}</svg>`;
     }
   }
 
@@ -102,10 +126,10 @@
     return data.url;
   }
 
-  function bindFileUpload(fileId, urlId, previewId) {
-    const fileEl = document.getElementById(fileId);
-    const urlEl = document.getElementById(urlId);
-    const previewEl = document.getElementById(previewId);
+  function bindFileUpload(fileIds, urlIds, previewIds) {
+    const fileEl = getEl(...fileIds);
+    const urlEl = getEl(...urlIds);
+    const previewEl = getEl(...previewIds);
 
     if (fileEl) {
       fileEl.addEventListener('change', async (e) => {
@@ -133,61 +157,73 @@
     const data = await res.json();
     const s = { ...DEFAULTS, ...(data.settings || {}) };
 
-    document.getElementById('design-logo-url').value = s.logo_url;
-    document.getElementById('design-header-img-url').value = s.header_image_url;
-    document.getElementById('design-banner-url').value = s.banner_url;
-    document.getElementById('design-banner-text').value = s.banner_text;
-    document.getElementById('design-cart-style').value = s.cart_icon_style;
-    document.getElementById('design-search-style').value = s.search_icon_style;
-    document.getElementById('design-icon-btn-size').value = s.icon_btn_size;
-    document.getElementById('design-icon-size').value = s.icon_size;
-    document.getElementById('design-header-padding-v').value =
-      s.header_padding_v;
-    document.getElementById('design-logo-desktop').value = s.logo_desktop;
-    document.getElementById('design-banner-height-desktop').value =
-      s.banner_height_desktop;
-    document.getElementById('design-banner-height-mobile').value =
-      s.banner_height_mobile;
-    document.getElementById('design-main-max-width').value = s.main_max_width;
-    document.getElementById('design-section-gap').value = s.section_gap;
+    setVal(s.logo_url, 'design-logo-url');
+    setVal(s.header_image_url, 'design-header-img-url', 'design-header-url');
+    setVal(s.banner_url, 'design-banner-url');
+    setVal(s.banner_text, 'design-banner-text');
+    setVal(s.cart_icon_style, 'design-cart-style');
+    setVal(s.search_icon_style, 'design-search-style');
+    setVal(s.icon_btn_size, 'design-icon-btn-size');
+    setVal(s.icon_size, 'design-icon-size');
+    setVal(s.header_padding_v, 'design-header-padding-v');
+    setVal(s.logo_desktop, 'design-logo-desktop');
+    setVal(s.banner_height_desktop, 'design-banner-height-desktop');
+    setVal(s.banner_height_mobile, 'design-banner-height-mobile');
+    setVal(s.main_max_width, 'design-main-max-width');
+    setVal(s.section_gap, 'design-section-gap');
 
-    updatePreview(document.getElementById('design-logo-preview'), s.logo_url);
+    updatePreview(getEl('design-logo-preview'), s.logo_url);
     updatePreview(
-      document.getElementById('design-header-img-preview'),
+      getEl('design-header-img-preview', 'design-header-preview'),
       s.header_image_url,
     );
-    updatePreview(
-      document.getElementById('design-banner-preview'),
-      s.banner_url,
-    );
+    updatePreview(getEl('design-banner-preview'), s.banner_url);
     updateIconPreview();
   }
 
-  bindFileUpload('design-logo-file', 'design-logo-url', 'design-logo-preview');
   bindFileUpload(
-    'design-header-img-file',
-    'design-header-img-url',
-    'design-header-img-preview',
+    ['design-logo-file'],
+    ['design-logo-url'],
+    ['design-logo-preview'],
   );
   bindFileUpload(
-    'design-banner-file',
-    'design-banner-url',
-    'design-banner-preview',
+    ['design-header-img-file', 'design-header-file'],
+    ['design-header-img-url', 'design-header-url'],
+    ['design-header-img-preview', 'design-header-preview'],
+  );
+  bindFileUpload(
+    ['design-banner-file'],
+    ['design-banner-url'],
+    ['design-banner-preview'],
   );
 
-  document.getElementById('design-logo-clear').addEventListener('click', () => {
-    document.getElementById('design-logo-file').value = '';
-    document.getElementById('design-logo-url').value = '';
-    updatePreview(document.getElementById('design-logo-preview'), '');
-  });
-
-  document
-    .getElementById('design-header-img-clear')
-    .addEventListener('click', () => {
-      document.getElementById('design-header-img-file').value = '';
-      document.getElementById('design-header-img-url').value = '';
-      updatePreview(document.getElementById('design-header-img-preview'), '');
+  const logoClearBtn = getEl('design-logo-clear');
+  if (logoClearBtn) {
+    logoClearBtn.addEventListener('click', () => {
+      const fileEl = getEl('design-logo-file');
+      const urlEl = getEl('design-logo-url');
+      if (fileEl) fileEl.value = '';
+      if (urlEl) urlEl.value = '';
+      updatePreview(getEl('design-logo-preview'), '');
     });
+  }
+
+  const headerClearBtn = getEl(
+    'design-header-img-clear',
+    'design-header-clear',
+  );
+  if (headerClearBtn) {
+    headerClearBtn.addEventListener('click', () => {
+      const fileEl = getEl('design-header-img-file', 'design-header-file');
+      const urlEl = getEl('design-header-img-url', 'design-header-url');
+      if (fileEl) fileEl.value = '';
+      if (urlEl) urlEl.value = '';
+      updatePreview(
+        getEl('design-header-img-preview', 'design-header-preview'),
+        '',
+      );
+    });
+  }
 
   [
     'design-cart-style',
@@ -195,35 +231,35 @@
     'design-icon-btn-size',
     'design-icon-size',
   ].forEach((id) => {
-    document.getElementById(id).addEventListener('input', updateIconPreview);
-    document.getElementById(id).addEventListener('change', updateIconPreview);
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', updateIconPreview);
+    el.addEventListener('change', updateIconPreview);
   });
 
-  document
-    .getElementById('design-form')
-    .addEventListener('submit', async (e) => {
+  const form = document.getElementById('design-form');
+  if (form) {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const payload = {
-        logo_url: document.getElementById('design-logo-url').value,
-        header_image_url: document.getElementById('design-header-img-url')
-          .value,
-        banner_url: document.getElementById('design-banner-url').value,
-        banner_text: document.getElementById('design-banner-text').value,
-        cart_icon_style: document.getElementById('design-cart-style').value,
-        search_icon_style: document.getElementById('design-search-style').value,
-        icon_btn_size: document.getElementById('design-icon-btn-size').value,
-        icon_size: document.getElementById('design-icon-size').value,
-        header_padding_v: document.getElementById('design-header-padding-v')
-          .value,
-        logo_desktop: document.getElementById('design-logo-desktop').value,
-        banner_height_desktop: document.getElementById(
-          'design-banner-height-desktop',
-        ).value,
-        banner_height_mobile: document.getElementById(
-          'design-banner-height-mobile',
-        ).value,
-        main_max_width: document.getElementById('design-main-max-width').value,
-        section_gap: document.getElementById('design-section-gap').value,
+        logo_url: getVal('', 'design-logo-url'),
+        header_image_url: getVal(
+          '',
+          'design-header-img-url',
+          'design-header-url',
+        ),
+        banner_url: getVal('', 'design-banner-url'),
+        banner_text: getVal('', 'design-banner-text'),
+        cart_icon_style: getVal('cart', 'design-cart-style'),
+        search_icon_style: getVal('loupe', 'design-search-style'),
+        icon_btn_size: getVal('36', 'design-icon-btn-size'),
+        icon_size: getVal('18', 'design-icon-size'),
+        header_padding_v: getVal('8', 'design-header-padding-v'),
+        logo_desktop: getVal('66', 'design-logo-desktop'),
+        banner_height_desktop: getVal('320', 'design-banner-height-desktop'),
+        banner_height_mobile: getVal('200', 'design-banner-height-mobile'),
+        main_max_width: getVal('1120', 'design-main-max-width'),
+        section_gap: getVal('34', 'design-section-gap'),
       };
 
       const res = await fetch('/api/settings', {
@@ -240,6 +276,7 @@
         'デザイン設定を保存しました！ストア画面を再読み込みすると反映されます。',
       );
     });
+  }
 
   loadDesignSettings();
 })();
