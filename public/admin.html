@@ -37,6 +37,24 @@
         color: var(--ink-muted);
         padding: 2px 8px 6px;
       }
+      .admin-sidebar2 {
+        position: sticky;
+        top: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px;
+        background: var(--bg-card);
+        border: 1px solid var(--border-soft);
+        border-radius: var(--radius-md);
+      }
+      .admin-sidebar2__title {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--ink-muted);
+        padding: 2px 8px 6px;
+      }
       .admin-tab-btn {
         display: flex;
         align-items: center;
@@ -257,7 +275,7 @@
           お知らせ
         </button>
       </aside>
-      <aside class="admin-sidebar" aria-label="タブ切り替えメニュー">
+      <aside class="admin-sidebar2" aria-label="タブ切り替えメニュー">
         <a class="admin-tab-btn" href="/design">ショップのデザイン画面</a>
         <a class="admin-tab-btn" href="/">ストアを見る</a>
       </aside>
