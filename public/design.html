@@ -568,6 +568,71 @@
         });
       });
     </script>
+    <script>
+      (function () {
+        const CART_SVGS = {
+          cart: '<circle cx="9" cy="20" r="1.5"></circle><circle cx="18" cy="20" r="1.5"></circle><path d="M2.5 4h2.5l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.8a1.5 1.5 0 0 0 1.5-1.1L21.5 8H6.1"></path>',
+          bag: '<path d="M6 7h12l1 14H5L6 7z"></path><path d="M9 7a3 3 0 0 1 6 0"></path>',
+          basket:
+            '<path d="M5 10h14l-1.5 10h-11L5 10z"></path><path d="M8 10l4-6 4 6"></path>',
+        };
+        const SEARCH_SVGS = {
+          loupe:
+            '<circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.65" y2="16.65"></line>',
+          'loupe-plus':
+            '<circle cx="11" cy="11" r="7.5" stroke-width="2.6"></circle><line x1="20.5" y1="20.5" x2="16.5" y2="16.5" stroke-width="2.6"></line>',
+        };
+
+        function renderIconPreviews() {
+          const cartStyle =
+            document.getElementById('design-cart-style')?.value || 'cart';
+          const searchStyle =
+            document.getElementById('design-search-style')?.value || 'loupe';
+          const btnSize = Math.max(
+            24,
+            Number(document.getElementById('design-icon-btn-size')?.value) ||
+              36,
+          );
+          const iconSize = Math.max(
+            12,
+            Number(document.getElementById('design-icon-size')?.value) || 20,
+          );
+
+          const cartBox = document.getElementById('design-cart-preview');
+          const searchBox = document.getElementById('design-search-preview');
+
+          if (cartBox) {
+            cartBox.style.width = `${btnSize}px`;
+            cartBox.style.height = `${btnSize}px`;
+            cartBox.innerHTML = `<svg viewBox="0 0 24 24" width="${iconSize}" height="${iconSize}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CART_SVGS[cartStyle] || CART_SVGS.cart}</svg>`;
+          }
+          if (searchBox) {
+            searchBox.style.width = `${btnSize}px`;
+            searchBox.style.height = `${btnSize}px`;
+            searchBox.innerHTML = `<svg viewBox="0 0 24 24" width="${iconSize}" height="${iconSize}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SEARCH_SVGS[searchStyle] || SEARCH_SVGS.loupe}</svg>`;
+          }
+        }
+
+        [
+          'design-cart-style',
+          'design-search-style',
+          'design-icon-btn-size',
+          'design-icon-size',
+        ].forEach((id) => {
+          document
+            .getElementById(id)
+            ?.addEventListener('input', renderIconPreviews);
+          document
+            .getElementById(id)
+            ?.addEventListener('change', renderIconPreviews);
+        });
+
+        window.addEventListener('DOMContentLoaded', () => {
+          renderIconPreviews();
+          setTimeout(renderIconPreviews, 300);
+        });
+      })();
+    </script>
     <script src="/js/design.js"></script>
   </body>
 </html>
