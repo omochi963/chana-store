@@ -1,5 +1,6 @@
 (function () {
   const CART_KEY = 'chana_cart_v1';
+  const FAV_KEY = 'chana_favorites_v1';
   const ACTIVE_ITEM_KEY = 'chana_active_item_id_v1';
   const NOTICE_EXCERPT_LEN = 45;
 
@@ -8,6 +9,7 @@
   let activeNoticeId = null;
   let activeProductId = null;
   let cart = [];
+  let favorites = [];
   let lastProductReturnHash = '#top';
   let lastProductReturnLabel = 'ホームへ戻る';
   let addedPopupReturnHash = '#sec-all-items';
@@ -33,41 +35,12 @@
     cart = [];
   }
 
-  function setActiveProductId(id) {
-    const numId = Number(id);
-    activeProductId = Number.isFinite(numId) && numId > 0 ? numId : null;
-    try {
-      if (activeProductId) {
-        sessionStorage.setItem(ACTIVE_ITEM_KEY, String(activeProductId));
-      } else {
-        sessionStorage.removeItem(ACTIVE_ITEM_KEY);
-      }
-    } catch (_) {}
-  }
-
-  function getSavedProductId() {
-    const params = new URLSearchParams(window.location.search);
-    const fromQuery = params.get('item');
-    if (fromQuery) return Number(fromQuery);
-
-    if (activeProductId) return activeProductId;
-
-    try {
-      const saved = sessionStorage.getItem(ACTIVE_ITEM_KEY);
-      return saved ? Number(saved) : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function saveCart() {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
-    renderCartBadge();
-    renderCartPage();
-  }
-
-  function formatYen(num) {
-    return '¥' + Number(num || 0).toLocaleString('ja-JP');
+  try {
+    favorites = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    if (!Array.isArray(favorites)) favorites = [];
+    favorites = [...new Set(favorites.map(Number).filter((n) => n > 0))];
+  } catch (_) {
+    favorites = [];
   }
 
   function escapeHtml(str) {
@@ -78,6 +51,10 @@
       .replace(/"/g, '&quot;');
   }
 
+  function formatYen(num) {
+    return '¥' + Number(num || 0).toLocaleString('ja-JP');
+  }
+
   function parseTags(rawTags) {
     return String(rawTags || '')
       .split(/[,、#\s]+/)
@@ -85,16 +62,86 @@
       .filter(Boolean);
   }
 
+  function getProductOptions(product) {
+    const raw = product?.options ?? product?.options_json ?? [];
+    let list = raw;
+    if (typeof raw === 'string') {
+      try {
+        list = JSON.parse(raw || '[]');
+      } catch (_) {
+        list = [];
+      }
+    }
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((o) => ({
+        label: String(o?.label ?? o?.name ?? '').trim(),
+        price_delta: Math.max(
+          0,
+          Math.round(Number(o?.price_delta ?? o?.priceDelta ?? 0) || 0),
+        ),
+      }))
+      .filter((o) => Boolean(o.label));
+  }
+
   function getCartCount() {
     return cart.reduce((sum, item) => sum + Number(item.qty || 0), 0);
   }
 
   function renderCartBadge() {
-    const cnt = getCartCount();
-    const headerEl = document.getElementById('header-cart-count');
-    const drawerEl = document.getElementById('drawer-cart-count');
-    if (headerEl) headerEl.textContent = String(cnt);
-    if (drawerEl) drawerEl.textContent = String(cnt);
+    const count = getCartCount();
+    document.querySelectorAll('[data-cart-count]').forEach((el) => {
+      el.textContent = String(count);
+    });
+  }
+
+  function saveCart() {
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    renderCartBadge();
+    renderCartPage();
+  }
+
+  function saveFavorites() {
+    localStorage.setItem(FAV_KEY, JSON.stringify(favorites));
+  }
+
+  function isFavorite(productId) {
+    return favorites.includes(Number(productId));
+  }
+
+  function toggleFavorite(productId) {
+    const id = Number(productId);
+    if (!id) return false;
+    if (isFavorite(id)) {
+      favorites = favorites.filter((x) => x !== id);
+      saveFavorites();
+      return false;
+    }
+    favorites.push(id);
+    saveFavorites();
+    return true;
+  }
+
+  function getSavedProductId() {
+    if (activeProductId) return activeProductId;
+    try {
+      const v = Number(sessionStorage.getItem(ACTIVE_ITEM_KEY) || 0);
+      return v > 0 ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setActiveProductId(id) {
+    const numId = Number(id);
+    activeProductId = Number.isFinite(numId) && numId > 0 ? numId : null;
+    try {
+      if (activeProductId) {
+        sessionStorage.setItem(ACTIVE_ITEM_KEY, String(activeProductId));
+      } else {
+        sessionStorage.removeItem(ACTIVE_ITEM_KEY);
+      }
+    } catch (_) {}
   }
 
   function setDetailBackButton(hash, label) {
@@ -117,119 +164,7 @@
   function jumpToSectionInstant(targetId) {
     if (targetId === 'sec-item-detail') {
       scrollToTopInstant();
-      return;
     }
-
-    const htmlEl = document.documentElement;
-    const prevBehavior = htmlEl.style.scrollBehavior;
-    htmlEl.style.scrollBehavior = 'auto';
-
-    const targetEl = document.getElementById(targetId);
-    if (targetEl) {
-      const top = targetEl.getBoundingClientRect().top + window.scrollY - 12;
-      window.scrollTo(0, Math.max(0, top));
-    } else {
-      window.scrollTo(0, 0);
-    }
-
-    requestAnimationFrame(() => {
-      htmlEl.style.scrollBehavior = prevBehavior;
-    });
-  }
-
-  function applyDesignSettings(s) {
-    const root = document.documentElement;
-    const iconBtnPx = Math.max(24, Number(s.icon_btn_size) || 36);
-    const iconPx = Math.max(12, Number(s.icon_size) || 18);
-    const headerPadV = Math.max(4, Number(s.header_padding_v) || 8);
-    const logoDesktopPx = Math.max(32, Number(s.logo_desktop) || 66);
-    const bannerDeskPx = Math.max(140, Number(s.banner_height_desktop) || 320);
-    const bannerMobPx = Math.max(120, Number(s.banner_height_mobile) || 200);
-    const mainMaxWidthPx = Math.max(720, Number(s.main_max_width) || 1120);
-    const sectionGapPx = Math.max(12, Number(s.section_gap) || 34);
-
-    root.style.setProperty('--icon-btn-size', `${iconBtnPx}px`);
-    root.style.setProperty('--icon-size', `${iconPx}px`);
-    root.style.setProperty('--header-padding-v', `${headerPadV}px`);
-    root.style.setProperty('--logo-desktop', `${logoDesktopPx}px`);
-    root.style.setProperty('--banner-height-desktop', `${bannerDeskPx}px`);
-    root.style.setProperty('--banner-height-mobile', `${bannerMobPx}px`);
-    root.style.setProperty('--main-max-width', `${mainMaxWidthPx}px`);
-    root.style.setProperty('--section-gap', `${sectionGapPx}px`);
-
-    const headerEl = document.getElementById('chana-site-header');
-    if (headerEl) {
-      headerEl.style.backgroundImage = s.header_image_url
-        ? `url("${String(s.header_image_url).replace(/"/g, '')}")`
-        : '';
-    }
-
-    const logoEl = document.getElementById('chana-site-logo');
-    if (logoEl) {
-      if (s.logo_url) {
-        logoEl.innerHTML = `<img src="${escapeHtml(s.logo_url)}" alt="ちゃなすとあ">`;
-      } else {
-        logoEl.textContent = 'ちゃなすとあ';
-      }
-    }
-
-    const bannerImg = document.getElementById('chana-banner-img');
-    if (bannerImg && s.banner_url) {
-      bannerImg.src = s.banner_url;
-    }
-
-    const bannerText = document.getElementById('chana-banner-text');
-    if (
-      bannerText &&
-      typeof s.banner_text === 'string' &&
-      s.banner_text.trim()
-    ) {
-      bannerText.textContent = s.banner_text.trim();
-    }
-
-    const cartSvgInner = CART_SVGS[s.cart_icon_style] || CART_SVGS.cart;
-    document.querySelectorAll('.chana-cart-icon').forEach((svg) => {
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('width', String(iconPx));
-      svg.setAttribute('height', String(iconPx));
-      svg.innerHTML = cartSvgInner;
-    });
-
-    const searchSvgInner =
-      SEARCH_SVGS[s.search_icon_style] || SEARCH_SVGS.loupe;
-    document.querySelectorAll('.chana-search-icon').forEach((svg) => {
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('width', String(iconPx));
-      svg.setAttribute('height', String(iconPx));
-      svg.innerHTML = searchSvgInner;
-    });
-  }
-
-  function openAddedPopup(product, qty) {
-    const popup = document.getElementById('chana-added-popup');
-    const desc = document.getElementById('chana-added-desc');
-    const browseMoreBtn = document.getElementById('btn-browse-more');
-    const currentHash = window.location.hash || '';
-
-    if (currentHash === '#sec-item-detail') {
-      addedPopupReturnHash = '#sec-item-detail';
-    } else if (currentHash && currentHash !== '#sec-cart-page') {
-      addedPopupReturnHash = currentHash;
-    } else {
-      addedPopupReturnHash = '#sec-all-items';
-    }
-
-    if (browseMoreBtn) {
-      browseMoreBtn.textContent =
-        addedPopupReturnHash === '#sec-item-detail'
-          ? 'お買い物を続ける'
-          : 'ほかの商品を見る';
-    }
-
-    if (desc && product) {
-      desc.textContent = `「${product.title}」×${qty} をカートに入れました。`;
-    }
-    if (popup) popup.hidden = false;
   }
 
   function closeAddedPopup() {
@@ -237,34 +172,72 @@
     if (popup) popup.hidden = true;
   }
 
-  function addToCart(product, qty = 1) {
+  function openAddedPopup(product, qty, optionLabel = '') {
+    const popup = document.getElementById('chana-added-popup');
+    const titleEl = document.getElementById('chana-added-title');
+    if (titleEl) {
+      const optText = optionLabel ? `（${optionLabel}）` : '';
+      titleEl.textContent = `${product.title}${optText} × ${qty} をカートに追加しました`;
+    }
+    if (popup) popup.hidden = false;
+  }
+
+  function addToCart(product, qty = 1, selectedOption = null) {
     if (!product || Number(product.stock) <= 0) return;
+    const options = getProductOptions(product);
+    let optionLabel = '';
+    let priceDelta = 0;
+
+    if (options.length > 0) {
+      const requested = String(selectedOption?.label || '').trim();
+      const matched = options.find((o) => o.label === requested);
+      if (!matched) {
+        alert('必須オプションを選択してください');
+        return;
+      }
+      optionLabel = matched.label;
+      priceDelta = matched.price_delta;
+    }
+
+    const unitPrice = Number(product.price || 0) + priceDelta;
     const addQty = Math.max(1, Number(qty) || 1);
     const maxStock = Number(product.stock);
-    const index = cart.findIndex(
-      (c) => Number(c.productId) === Number(product.id),
-    );
-    const currentQty = index >= 0 ? Number(cart[index].qty || 0) : 0;
-    const nextQty = currentQty + addQty;
 
-    if (nextQty > maxStock) {
+    const sameProductTotalQty = cart
+      .filter((c) => Number(c.productId) === Number(product.id))
+      .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+
+    if (sameProductTotalQty + addQty > maxStock) {
       alert('在庫数を超えて追加できません');
       return;
     }
 
+    const index = cart.findIndex(
+      (c) =>
+        Number(c.productId) === Number(product.id) &&
+        String(c.optionLabel || '') === optionLabel,
+    );
+
     if (index >= 0) {
-      cart[index].qty = nextQty;
+      cart[index].qty = Number(cart[index].qty || 0) + addQty;
+      cart[index].price = unitPrice;
+      cart[index].priceDelta = priceDelta;
     } else {
       cart.push({
         productId: product.id,
-        title: product.title,
-        price: product.price,
-        qty: nextQty,
+        baseTitle: product.title,
+        title: optionLabel
+          ? `${product.title}（${optionLabel}）`
+          : product.title,
+        optionLabel,
+        priceDelta,
+        price: unitPrice,
+        qty: addQty,
       });
     }
 
     saveCart();
-    openAddedPopup(product, addQty);
+    openAddedPopup(product, addQty, optionLabel);
   }
 
   function updateCartItemQty(index, delta) {
@@ -278,12 +251,22 @@
 
     if (nextQty <= 0) {
       cart.splice(index, 1);
-    } else if (nextQty > maxStock) {
+      saveCart();
+      return;
+    }
+
+    const otherQty = cart.reduce((sum, c, idx) => {
+      if (idx === index) return sum;
+      if (Number(c.productId) !== Number(item.productId)) return sum;
+      return sum + Number(c.qty || 0);
+    }, 0);
+
+    if (otherQty + nextQty > maxStock) {
       alert('在庫数を超えて追加できません');
       return;
-    } else {
-      item.qty = nextQty;
     }
+
+    item.qty = nextQty;
     saveCart();
   }
 
@@ -297,21 +280,37 @@
     const tagBadgesHtml = tags.length
       ? `<div class="chana-tag-list">${tags.map((t) => `<span class="chana-tag-badge">#${escapeHtml(t)}</span>`).join('')}</div>`
       : '';
+    const favActive = isFavorite(product.id);
+    const options = getProductOptions(product);
+    const optionNote =
+      options.length > 0
+        ? `<div style="font-size:11px;color:var(--ink-muted);">必須オプションあり</div>`
+        : '';
 
     return `
-      <article class="chana-item-card">
-        <a href="#sec-item-detail" data-item-id="${product.id}" class="chana-item-card__link">
-          <div class="chana-item-card__img">
-            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}">
-          </div>
-          <div class="chana-item-card__body">
-            <div class="chana-item-card__cat">${escapeHtml(product.category || '')}</div>
-            <h3 class="chana-item-card__title">${escapeHtml(product.title)}</h3>
+      <article class="chana-product-card">
+        <a href="#sec-item-detail" data-item-id="${product.id}" class="chana-product-card__link">
+          <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}" class="chana-product-card__img">
+          <div class="chana-product-card__body">
+            <div class="chana-product-card__cat">${escapeHtml(product.category || '')}</div>
+            <h3 class="chana-product-card__title">${escapeHtml(product.title)}</h3>
             ${tagBadgesHtml}
-            <div class="chana-item-card__meta">${escapeHtml(stockLabel)}</div>
-            <p class="chana-item-card__price">${formatYen(product.price)}</p>
+            ${optionNote}
+            <div class="chana-product-card__meta">
+              <span class="chana-product-card__price">${formatYen(product.price)}</span>
+              <span class="chana-product-card__stock">${escapeHtml(stockLabel)}</span>
+            </div>
           </div>
         </a>
+        <button
+          type="button"
+          class="btn-sm"
+          data-fav-id="${product.id}"
+          aria-pressed="${favActive ? 'true' : 'false'}"
+          style="margin:0 12px 12px;"
+        >
+          ${favActive ? '♥ お気に入り済み' : '♡ お気に入り'}
+        </button>
       </article>
     `;
   }
@@ -329,7 +328,6 @@
         .map(renderProductCard)
         .join('');
     }
-
     const popularList = allProducts.filter((p) => Number(p.is_popular) === 1);
     if (topPopGrid) {
       topPopGrid.innerHTML = (popularList.length ? popularList : allProducts)
@@ -342,7 +340,6 @@
         .map(renderProductCard)
         .join('');
     }
-
     if (catList) {
       const categories = [
         ...new Set(allProducts.map((p) => p.category).filter(Boolean)),
@@ -354,13 +351,10 @@
         )
         .join('');
     }
-
     if (tagList) {
       const tagsSet = new Set();
       for (const p of allProducts) {
-        for (const t of parseTags(p.tags)) {
-          tagsSet.add(t);
-        }
+        for (const t of parseTags(p.tags)) tagsSet.add(t);
       }
       const uniqueTags = [...tagsSet];
       tagList.innerHTML = uniqueTags.length
@@ -435,6 +429,29 @@
     const tagsHtml = tags.length
       ? `<div class="chana-tag-list" style="margin:6px 0 10px;">${tags.map((t) => `<span class="chana-tag-badge">#${escapeHtml(t)}</span>`).join('')}</div>`
       : '';
+    const options = getProductOptions(prod);
+    const hasOptions = options.length > 0;
+    const favActive = isFavorite(prod.id);
+
+    const optionSelectHtml = hasOptions
+      ? `
+        <div style="margin-top:12px;">
+          <label for="detail-required-option" style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">
+            必須オプションを選択してください <span style="color:#a13838;">*</span>
+          </label>
+          <select id="detail-required-option" class="chana-filter-select" style="width:100%;max-width:340px;" required>
+            <option value="">選択してください</option>
+            ${options
+              .map(
+                (o, idx) =>
+                  `<option value="${idx}" data-label="${escapeHtml(o.label)}" data-delta="${o.price_delta}">${escapeHtml(o.label)}${o.price_delta > 0 ? `（+${formatYen(o.price_delta)}）` : '（+¥0）'}</option>`,
+              )
+              .join('')}
+          </select>
+          <div id="detail-option-breakdown" style="font-size:12px;color:var(--ink-muted);margin-top:4px;"></div>
+        </div>
+      `
+      : '';
 
     box.innerHTML = `
       <div class="chana-item-detail__main-img">
@@ -442,11 +459,11 @@
       </div>
       <div>
         <div style="font-size:11px;letter-spacing:0.14em;color:var(--accent-caramel);font-weight:700;">
-          ${escapeHtml(prod.category)}
+          ${escapeHtml(prod.category || '')}
         </div>
         <h1 class="chana-item-detail__title">${escapeHtml(prod.title)}</h1>
         ${tagsHtml}
-        <p class="chana-item-detail__price">
+        <p class="chana-item-detail__price" id="detail-price-display">
           ${formatYen(prod.price)}
           ${
             prod.proper_price
@@ -457,19 +474,75 @@
         <p style="font-size:13px;font-weight:700;color:${soldOut ? '#a13838' : 'var(--accent-caramel)'};">
           ${soldOut ? 'SOLD OUT' : `在庫あり（残り ${prod.stock} 点）`}
         </p>
-        <p style="line-height:1.8;">${escapeHtml(prod.description)}</p>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:16px;">
+        <p style="line-height:1.8;">${escapeHtml(prod.description || '')}</p>
+        ${optionSelectHtml}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;">
           <input id="detail-qty" class="chana-filter-input" type="number" min="1" max="${Math.max(1, prod.stock)}" value="1" style="width:90px;" aria-label="購入数量" ${soldOut ? 'disabled' : ''}>
-          <button id="detail-add-cart" type="button" class="chana-primary-btn" ${soldOut ? 'disabled' : ''}>
-            ${soldOut ? '売り切れ' : 'カートに入れる'}
+          <button id="detail-add-cart" type="button" class="chana-primary-btn" ${soldOut || hasOptions ? 'disabled' : ''}>
+            ${soldOut ? '売り切れ' : hasOptions ? '必須オプションを選択してください' : 'カートに入れる'}
+          </button>
+          <button id="detail-fav-btn" type="button" class="btn-sm" aria-pressed="${favActive ? 'true' : 'false'}">
+            ${favActive ? '♥ お気に入り済み' : '♡ お気に入り'}
           </button>
         </div>
       </div>
     `;
 
     const addBtn = document.getElementById('detail-add-cart');
+    const optionSel = document.getElementById('detail-required-option');
+    const priceEl = document.getElementById('detail-price-display');
+    const breakdownEl = document.getElementById('detail-option-breakdown');
+
+    function syncOptionState() {
+      if (!hasOptions || !optionSel) return;
+      const idx = Number(optionSel.value);
+      const selected =
+        optionSel.value !== '' && Number.isInteger(idx) ? options[idx] : null;
+      const delta = selected ? selected.price_delta : 0;
+      const totalUnit = Number(prod.price || 0) + delta;
+
+      if (priceEl) {
+        priceEl.innerHTML = `
+          ${formatYen(totalUnit)}
+          ${
+            prod.proper_price
+              ? `<span style="font-size:13px;color:var(--ink-muted);text-decoration:line-through;margin-left:8px;">${formatYen(prod.proper_price)}</span>`
+              : ''
+          }
+        `;
+      }
+      if (breakdownEl) {
+        breakdownEl.textContent = selected
+          ? `内訳：本体 ${formatYen(prod.price)} + ${selected.label} ${formatYen(delta)}`
+          : 'オプションを選択すると合計金額が反映されます。';
+      }
+      if (addBtn && !soldOut) {
+        addBtn.disabled = !selected;
+        addBtn.textContent = selected
+          ? 'カートに入れる'
+          : '必須オプションを選択してください';
+      }
+    }
+
+    if (optionSel) {
+      optionSel.addEventListener('change', syncOptionState);
+      syncOptionState();
+    }
+
     if (addBtn && !soldOut) {
       addBtn.addEventListener('click', () => {
+        let selectedOption = null;
+        if (hasOptions) {
+          const idx = Number(optionSel?.value);
+          selectedOption =
+            optionSel && optionSel.value !== '' && Number.isInteger(idx)
+              ? options[idx]
+              : null;
+          if (!selectedOption) {
+            alert('必須オプションを選択してください');
+            return;
+          }
+        }
         const qtyInput = document.getElementById('detail-qty');
         const qty = Math.max(
           1,
@@ -478,14 +551,21 @@
             Number(qtyInput ? qtyInput.value : 1) || 1,
           ),
         );
-        addToCart(prod, qty);
+        addToCart(prod, qty, selectedOption);
+      });
+    }
+
+    const favBtn = document.getElementById('detail-fav-btn');
+    if (favBtn) {
+      favBtn.addEventListener('click', () => {
+        const nowFav = toggleFavorite(prod.id);
+        favBtn.setAttribute('aria-pressed', nowFav ? 'true' : 'false');
+        favBtn.textContent = nowFav ? '♥ お気に入り済み' : '♡ お気に入り';
       });
     }
   }
 
   function openItemDetailPage(productId) {
-    setActiveProductId(productId);
-
     const currentHash = window.location.hash || '#top';
     if (currentHash === '#sec-all-items') {
       lastProductReturnHash = '#sec-all-items';
@@ -500,16 +580,16 @@
       lastProductReturnHash = '#top';
       lastProductReturnLabel = 'ホームへ戻る';
     }
-
+    addedPopupReturnHash = '#sec-item-detail';
+    setActiveProductId(productId);
     setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
-    renderItemDetail(activeProductId);
-
-    if (window.location.hash !== '#sec-item-detail') {
+    renderItemDetail(productId);
+    if (window.location.hash === '#sec-item-detail') {
+      syncSubpageState();
+      scrollToTopInstant();
+    } else {
       window.location.hash = 'sec-item-detail';
     }
-    syncSubpageState();
-    scrollToTopInstant();
-    updateScrollTopButton();
   }
 
   function runSearch({ q = '', category = '', tag = '' }) {
@@ -545,47 +625,36 @@
     }
     if (gridEl) gridEl.innerHTML = matches.map(renderProductCard).join('');
     if (emptyEl) emptyEl.hidden = matches.length > 0;
-
     window.location.hash = 'sec-search-page';
   }
 
-  function makeExcerpt(text, maxLen = NOTICE_EXCERPT_LEN) {
-    const clean = String(text || '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (clean.length <= maxLen) return clean;
-    return `${clean.slice(0, maxLen)}…`;
-  }
-
   function renderNoticeItem(n) {
-    const isImportant = Number(n.is_important) === 1;
-    const badgeHtml = isImportant
-      ? '<span class="chana-notice-badge--important">重要</span>'
-      : '';
+    const excerpt =
+      String(n.body || '').length > NOTICE_EXCERPT_LEN
+        ? String(n.body).slice(0, NOTICE_EXCERPT_LEN) + '…'
+        : String(n.body || '');
     return `
-      <li class="chana-notice-item" data-notice-id="${n.id}" tabindex="0" role="button" aria-label="${escapeHtml(n.title)}の詳細を見る">
-        <div class="chana-notice-item__top">
-          <span class="chana-notice-list__date">${escapeHtml(n.published_date)}</span>
-          ${badgeHtml}
-          <span class="chana-notice-list__title">${escapeHtml(n.title)}</span>
-        </div>
-        <div class="chana-notice-list__excerpt">${escapeHtml(makeExcerpt(n.body))}</div>
+      <li class="chana-notice-item" data-notice-id="${n.id}" tabindex="0">
+        <span class="chana-notice-list__date">${escapeHtml(n.published_date || '')}</span>
+        ${Number(n.is_important) === 1 ? '<span class="chana-notice-badge--important">重要</span>' : ''}
+        <span class="chana-notice-list__title">${escapeHtml(n.title || '')}</span>
+        <span class="chana-notice-list__text">${escapeHtml(excerpt)}</span>
       </li>
     `;
   }
 
   function renderNoticeDetail(noticeId) {
     const box = document.getElementById('chana-notice-detail-box');
+    const n = allNotices.find((x) => Number(x.id) === Number(noticeId));
     if (!box) return;
-    const notice = allNotices.find((n) => Number(n.id) === Number(noticeId));
-    if (!notice) {
+    if (!n) {
       box.innerHTML = '<p>お知らせが見つかりませんでした。</p>';
       return;
     }
     box.innerHTML = `
-      <div class="chana-notice-list__date">${escapeHtml(notice.published_date || '')}</div>
-      <h1>${escapeHtml(notice.title || '')}</h1>
-      <div style="white-space:pre-line;line-height:1.85;">${escapeHtml(notice.body || '')}</div>
+      <div style="font-size:12px;color:var(--ink-muted);">${escapeHtml(n.published_date || '')}</div>
+      <h1 style="margin:6px 0 12px;">${escapeHtml(n.title || '')}</h1>
+      <p style="white-space:pre-line;line-height:1.8;">${escapeHtml(n.body || '')}</p>
     `;
   }
 
@@ -603,9 +672,7 @@
     if (!container) return;
     container.querySelectorAll('.chana-notice-item').forEach((itemEl) => {
       const id = itemEl.getAttribute('data-notice-id');
-      itemEl.addEventListener('click', () => {
-        openNoticeDetailPage(id);
-      });
+      itemEl.addEventListener('click', () => openNoticeDetailPage(id));
       itemEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -672,12 +739,59 @@
     });
   }
 
-  async function refreshProductsOnly() {
-    const prodRes = await fetch('/api/products');
-    const prodData = await prodRes.json();
-    allProducts = prodData.products || [];
-    renderHomeLists();
-    applyAllFilters();
+  function applyDesignSettings(settings) {
+    const root = document.documentElement;
+    if (settings.icon_btn_size) {
+      root.style.setProperty(
+        '--btn-size',
+        `${Number(settings.icon_btn_size) || 36}px`,
+      );
+    }
+    if (settings.header_padding_v) {
+      root.style.setProperty(
+        '--header-pad-v',
+        `${Number(settings.header_padding_v) || 8}px`,
+      );
+    }
+    if (settings.logo_desktop) {
+      root.style.setProperty(
+        '--logo-desktop',
+        `${Number(settings.logo_desktop) || 66}px`,
+      );
+    }
+    if (settings.banner_height_desktop) {
+      root.style.setProperty(
+        '--banner-h-desktop',
+        `${Number(settings.banner_height_desktop) || 320}px`,
+      );
+    }
+    if (settings.banner_height_mobile) {
+      root.style.setProperty(
+        '--banner-h-mobile',
+        `${Number(settings.banner_height_mobile) || 200}px`,
+      );
+    }
+    if (settings.main_max_width) {
+      root.style.setProperty(
+        '--main-max-w',
+        `${Number(settings.main_max_width) || 1120}px`,
+      );
+    }
+    if (settings.section_gap) {
+      root.style.setProperty(
+        '--section-gap',
+        `${Number(settings.section_gap) || 34}px`,
+      );
+    }
+
+    const cartSvg = document.querySelector('[data-cart-svg]');
+    if (cartSvg && CART_SVGS[settings.cart_icon_style]) {
+      cartSvg.innerHTML = CART_SVGS[settings.cart_icon_style];
+    }
+    const searchSvg = document.querySelector('[data-search-svg]');
+    if (searchSvg && SEARCH_SVGS[settings.search_icon_style]) {
+      searchSvg.innerHTML = SEARCH_SVGS[settings.search_icon_style];
+    }
   }
 
   async function handleCheckoutQueryStatus() {
@@ -689,6 +803,15 @@
     if (!status || !feedback) return;
 
     if (status === 'success') {
+      if (orderId && sessionId) {
+        try {
+          await fetch('/api/orders/confirm-stripe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderId: Number(orderId), sessionId }),
+          });
+        } catch (_) {}
+      }
       feedback.style.color = 'var(--accent-deep)';
       feedback.textContent = `お支払いが完了しました（注文番号: #${orderId || ''}）`;
       cart = [];
@@ -697,7 +820,6 @@
       feedback.style.color = '#a13838';
       feedback.textContent = '決済がキャンセルされました。';
     }
-    void sessionId;
   }
 
   function updateScrollTopButton() {
@@ -708,12 +830,10 @@
     const threshold = scrollableHeight / 3;
     const currentScrollY =
       window.scrollY || window.pageYOffset || doc.scrollTop || 0;
-
-    if (scrollableHeight > 0 && currentScrollY >= threshold) {
-      btn.classList.add('is-visible');
-    } else {
-      btn.classList.remove('is-visible');
-    }
+    btn.classList.toggle(
+      'is-visible',
+      scrollableHeight > 0 && currentScrollY >= threshold,
+    );
   }
 
   async function loadInitialData() {
@@ -760,9 +880,7 @@
     if (window.location.hash === '#sec-item-detail') {
       const targetId = getSavedProductId();
       setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
-      if (targetId) {
-        renderItemDetail(targetId);
-      }
+      if (targetId) renderItemDetail(targetId);
       syncSubpageState();
       scrollToTopInstant();
     }
@@ -784,6 +902,17 @@
       ) {
         drawerToggle.checked = false;
       }
+    }
+
+    const favBtn = e.target.closest('[data-fav-id]');
+    if (favBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const favId = Number(favBtn.getAttribute('data-fav-id'));
+      const nowFav = toggleFavorite(favId);
+      favBtn.setAttribute('aria-pressed', nowFav ? 'true' : 'false');
+      favBtn.textContent = nowFav ? '♥ お気に入り済み' : '♡ お気に入り';
+      return;
     }
 
     const itemLink = e.target.closest('[data-item-id]');
@@ -825,14 +954,12 @@
   }
 
   const browseMoreBtn = document.getElementById('btn-browse-more');
-  const viewCartBtn = document.getElementById('btn-view-cart');
   const popupBackdrop = document.getElementById('chana-popup-backdrop');
   const popupCloseBtn = document.getElementById('btn-close-added-popup');
   if (browseMoreBtn) {
     browseMoreBtn.addEventListener('click', () => {
       const returnHash = addedPopupReturnHash || '#sec-all-items';
       closeAddedPopup();
-
       if (returnHash === '#sec-item-detail') {
         const targetId = getSavedProductId() || activeProductId;
         if (targetId) {
@@ -840,7 +967,6 @@
           return;
         }
       }
-
       const nextHash = returnHash.replace(/^#/, '');
       if (window.location.hash !== `#${nextHash}`) {
         window.location.hash = nextHash;
@@ -917,13 +1043,11 @@
     const hash = window.location.hash || '';
     const sections = document.querySelectorAll('.chana-subpage-section');
     let active = false;
-
     sections.forEach((sec) => {
       const isMatch = hash && sec.id === hash.slice(1);
       sec.classList.toggle('is-active', isMatch);
       if (isMatch) active = true;
     });
-
     document.body.classList.toggle('is-subpage-active', active);
   }
 
