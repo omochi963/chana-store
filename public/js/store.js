@@ -161,12 +161,6 @@
     });
   }
 
-  function jumpToSectionInstant(targetId) {
-    if (targetId === 'sec-item-detail') {
-      scrollToTopInstant();
-    }
-  }
-
   function closeAddedPopup() {
     const popup = document.getElementById('chana-added-popup');
     if (popup) popup.hidden = true;
@@ -284,22 +278,21 @@
     const options = getProductOptions(product);
     const optionNote =
       options.length > 0
-        ? `<div style="font-size:11px;color:var(--ink-muted);">必須オプションあり</div>`
+        ? `<div class="chana-item-card__meta">必須オプションあり</div>`
         : '';
 
     return `
-      <article class="chana-product-card">
-        <a href="#sec-item-detail" data-item-id="${product.id}" class="chana-product-card__link">
-          <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}" class="chana-product-card__img">
-          <div class="chana-product-card__body">
-            <div class="chana-product-card__cat">${escapeHtml(product.category || '')}</div>
-            <h3 class="chana-product-card__title">${escapeHtml(product.title)}</h3>
+      <li class="chana-item-card">
+        <a href="#sec-item-detail" data-item-id="${product.id}" class="chana-item-card__link">
+          <div class="chana-item-card__thumb">
+            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(product.title)}">
+          </div>
+          <div class="chana-item-card__body">
+            <div class="chana-item-card__meta">${escapeHtml(product.category || '')}</div>
+            <h3 class="chana-item-card__name">${escapeHtml(product.title)}</h3>
             ${tagBadgesHtml}
             ${optionNote}
-            <div class="chana-product-card__meta">
-              <span class="chana-product-card__price">${formatYen(product.price)}</span>
-              <span class="chana-product-card__stock">${escapeHtml(stockLabel)}</span>
-            </div>
+            <div class="chana-item-card__price">${formatYen(product.price)} · ${escapeHtml(stockLabel)}</div>
           </div>
         </a>
         <button
@@ -311,7 +304,7 @@
         >
           ${favActive ? '♥ お気に入り済み' : '♡ お気に入り'}
         </button>
-      </article>
+      </li>
     `;
   }
 
@@ -760,16 +753,12 @@
     );
     const sectionGapPx = Math.max(12, Number(settings.section_gap) || 34);
 
-    root.style.setProperty('--btn-size', `${iconBtnPx}px`);
     root.style.setProperty('--icon-btn-size', `${iconBtnPx}px`);
     root.style.setProperty('--icon-size', `${iconPx}px`);
-    root.style.setProperty('--header-pad-v', `${headerPadV}px`);
+    root.style.setProperty('--header-padding-v', `${headerPadV}px`);
     root.style.setProperty('--logo-desktop', `${logoDesktopPx}px`);
-    root.style.setProperty('--banner-h-desktop', `${bannerDeskPx}px`);
     root.style.setProperty('--banner-height-desktop', `${bannerDeskPx}px`);
-    root.style.setProperty('--banner-h-mobile', `${bannerMobPx}px`);
     root.style.setProperty('--banner-height-mobile', `${bannerMobPx}px`);
-    root.style.setProperty('--main-max-w', `${mainMaxWidthPx}px`);
     root.style.setProperty('--main-max-width', `${mainMaxWidthPx}px`);
     root.style.setProperty('--section-gap', `${sectionGapPx}px`);
 
@@ -803,10 +792,6 @@
       bannerText.textContent = settings.banner_text.trim();
     }
 
-    const cartSvg = document.querySelector('[data-cart-svg]');
-    if (cartSvg && CART_SVGS[settings.cart_icon_style]) {
-      cartSvg.innerHTML = CART_SVGS[settings.cart_icon_style];
-    }
     const cartSvgInner = CART_SVGS[settings.cart_icon_style] || CART_SVGS.cart;
     document.querySelectorAll('.chana-cart-icon').forEach((svg) => {
       svg.setAttribute('viewBox', '0 0 24 24');
@@ -815,10 +800,6 @@
       svg.innerHTML = cartSvgInner;
     });
 
-    const searchSvg = document.querySelector('[data-search-svg]');
-    if (searchSvg && SEARCH_SVGS[settings.search_icon_style]) {
-      searchSvg.innerHTML = SEARCH_SVGS[settings.search_icon_style];
-    }
     const searchSvgInner =
       SEARCH_SVGS[settings.search_icon_style] || SEARCH_SVGS.loupe;
     document.querySelectorAll('.chana-search-icon').forEach((svg) => {
@@ -871,6 +852,21 @@
     );
   }
 
+  function syncSubpageState() {
+    const rawHash = window.location.hash || '';
+    const hashId = rawHash && rawHash !== '#top' ? rawHash.slice(1) : '';
+    const sections = document.querySelectorAll('.chana-subpage-section');
+    let active = false;
+
+    sections.forEach((sec) => {
+      const isMatch = Boolean(hashId) && sec.id === hashId;
+      sec.classList.toggle('is-active', isMatch);
+      if (isMatch) active = true;
+    });
+
+    document.body.classList.toggle('is-subpage-active', active);
+  }
+
   async function loadInitialData() {
     const [settingsRes, prodRes, noticeRes] = await Promise.all([
       fetch('/api/settings'),
@@ -912,11 +908,12 @@
       bindNoticeNavigation(allNoticeList);
     }
 
+    syncSubpageState();
+
     if (window.location.hash === '#sec-item-detail') {
       const targetId = getSavedProductId();
       setDetailBackButton(lastProductReturnHash, lastProductReturnLabel);
       if (targetId) renderItemDetail(targetId);
-      syncSubpageState();
       scrollToTopInstant();
     }
 
@@ -1072,18 +1069,6 @@
         if (submitBtn) submitBtn.disabled = false;
       }
     });
-  }
-
-  function syncSubpageState() {
-    const hash = window.location.hash || '';
-    const sections = document.querySelectorAll('.chana-subpage-section');
-    let active = false;
-    sections.forEach((sec) => {
-      const isMatch = hash && sec.id === hash.slice(1);
-      sec.classList.toggle('is-active', isMatch);
-      if (isMatch) active = true;
-    });
-    document.body.classList.toggle('is-subpage-active', active);
   }
 
   window.addEventListener('scroll', updateScrollTopButton, { passive: true });
