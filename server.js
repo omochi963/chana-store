@@ -123,6 +123,41 @@ function splitTags(rawTags) {
   ];
 }
 
+function normalizeProductOptions(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw || '[]');
+    } catch (_) {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+
+  const seen = new Set();
+  const normalized = [];
+  for (const opt of list) {
+    if (!opt || typeof opt !== 'object') continue;
+    const label = String(opt.label ?? opt.name ?? '').trim();
+    if (!label || seen.has(label)) continue;
+    const rawDelta = Number(opt.price_delta ?? opt.priceDelta ?? 0);
+    const priceDelta = Number.isFinite(rawDelta)
+      ? Math.max(0, Math.round(rawDelta))
+      : 0;
+    seen.add(label);
+    normalized.push({ label, price_delta: priceDelta });
+  }
+  return normalized;
+}
+
+function formatProductRow(row) {
+  if (!row) return row;
+  return {
+    ...row,
+    options: normalizeProductOptions(row.options_json),
+  };
+}
+
 function getBaseUrl(req) {
   if (APP_URL) return APP_URL;
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
@@ -402,7 +437,7 @@ app.get('/api/products', async (req, res) => {
       `SELECT * FROM products ${whereSql} ORDER BY id DESC`,
       params,
     );
-    res.json({ products: result.rows });
+    res.json({ products: result.rows.map(formatProductRow) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: '商品の取得に失敗しました' });
@@ -422,6 +457,8 @@ app.post('/api/products', basicAuth, async (req, res) => {
       is_popular = 0,
       image_url = '',
       description = '',
+      options,
+      options_json,
     } = req.body || {};
 
     if (
@@ -439,12 +476,13 @@ app.post('/api/products', basicAuth, async (req, res) => {
       proper_price === '' || proper_price === null || proper_price === undefined
         ? null
         : Math.round(Number(proper_price));
+    const normalizedOptions = normalizeProductOptions(options ?? options_json);
 
     const result = await query(
       `
       INSERT INTO products
-        (title, price, proper_price, category, tags, stock, is_popular, image_url, description)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        (title, price, proper_price, category, tags, stock, is_popular, image_url, description, options_json)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
       RETURNING *
       `,
       [
@@ -457,9 +495,10 @@ app.post('/api/products', basicAuth, async (req, res) => {
         is_popular ? 1 : 0,
         String(image_url || '').trim(),
         String(description || '').trim(),
+        JSON.stringify(normalizedOptions),
       ],
     );
-    res.status(201).json({ product: result.rows[0] });
+    res.status(201).json({ product: formatProductRow(result.rows[0]) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: '商品の登録に失敗しました' });
@@ -496,6 +535,10 @@ app.put('/api/products/:id', basicAuth, async (req, res) => {
       b.is_popular !== undefined ? b.is_popular : existing.is_popular;
     const imageUrl = b.image_url ?? existing.image_url;
     const description = b.description ?? existing.description;
+    const normalizedOptions =
+      b.options !== undefined || b.options_json !== undefined
+        ? normalizeProductOptions(b.options ?? b.options_json)
+        : normalizeProductOptions(existing.options_json);
 
     const result = await query(
       `
@@ -508,8 +551,9 @@ app.put('/api/products/:id', basicAuth, async (req, res) => {
           stock = $6,
           is_popular = $7,
           image_url = $8,
-          description = $9
-      WHERE id = $10
+          description = $9,
+          options_json = $10::jsonb
+      WHERE id = $11
       RETURNING *
       `,
       [
@@ -522,10 +566,11 @@ app.put('/api/products/:id', basicAuth, async (req, res) => {
         isPopular ? 1 : 0,
         String(imageUrl || '').trim(),
         String(description || '').trim(),
+        JSON.stringify(normalizedOptions),
         id,
       ],
     );
-    res.json({ product: result.rows[0] });
+    res.json({ product: formatProductRow(result.rows[0]) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: '商品の更新に失敗しました' });
@@ -704,7 +749,7 @@ app.delete('/api/notices/:id', basicAuth, async (req, res) => {
   }
 });
 
-// 注文作成（Stripe Checkout 対応）
+// 注文作成（Stripe Checkout 対応・必須オプション差額をサーバー再計算）
 app.post('/api/orders', async (req, res) => {
   try {
     const {
@@ -736,7 +781,7 @@ app.post('/api/orders', async (req, res) => {
         const productId = Number(item.productId);
         const qty = Math.max(1, Math.round(Number(item.qty) || 1));
         const prodRes = await client.query(
-          'SELECT id, title, price, stock FROM products WHERE id = $1 FOR UPDATE',
+          'SELECT id, title, price, stock, options_json FROM products WHERE id = $1 FOR UPDATE',
           [productId],
         );
         const prod = prodRes.rows[0];
@@ -748,11 +793,32 @@ app.post('/api/orders', async (req, res) => {
             `「${prod.title}」の在庫が不足しています（残り${prod.stock}点）`,
           );
         }
-        totalAmount += Number(prod.price) * qty;
+
+        const options = normalizeProductOptions(prod.options_json);
+        const requestedLabel = String(item.optionLabel || '').trim();
+        let priceDelta = 0;
+        let optionLabel = '';
+
+        if (options.length > 0) {
+          const matched = options.find((o) => o.label === requestedLabel);
+          if (!matched) {
+            throw new Error(
+              `「${prod.title}」の必須オプションを選択してください`,
+            );
+          }
+          optionLabel = matched.label;
+          priceDelta = matched.price_delta;
+        }
+
+        const unitPrice = Number(prod.price) + priceDelta;
+        totalAmount += unitPrice * qty;
         normalizedItems.push({
           productId: prod.id,
-          title: prod.title,
-          price: Number(prod.price),
+          title: optionLabel ? `${prod.title}（${optionLabel}）` : prod.title,
+          baseTitle: prod.title,
+          optionLabel,
+          priceDelta,
+          price: unitPrice,
           qty,
         });
       }
