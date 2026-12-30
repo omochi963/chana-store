@@ -467,6 +467,34 @@
                 name="description"
                 placeholder="商品説明"
               ></textarea>
+              <div class="admin-upload-box">
+                <div
+                  style="
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    gap: 8px;
+                    flex-wrap: wrap;
+                  "
+                >
+                  <div>
+                    <strong style="font-size: 13px"
+                      >必須オプション（＋価格）</strong
+                    >
+                    <div style="font-size: 11px; color: var(--ink-muted)">
+                      1件以上登録すると、商品詳細画面で選択必須になります（例：通常サイズ
+                      / 0、Lサイズ / 300）。
+                    </div>
+                  </div>
+                  <button type="button" id="add-option-row-btn" class="btn-sm">
+                    ＋ オプション追加
+                  </button>
+                </div>
+                <div
+                  id="prod-options-rows"
+                  style="display: grid; gap: 8px"
+                ></div>
+              </div>
               <div style="display: flex; gap: 10px; flex-wrap: wrap">
                 <button
                   type="submit"
