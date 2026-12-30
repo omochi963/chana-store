@@ -739,59 +739,94 @@
     });
   }
 
-  function applyDesignSettings(settings) {
+  function applyDesignSettings(s) {
+    const settings = s || {};
     const root = document.documentElement;
-    if (settings.icon_btn_size) {
-      root.style.setProperty(
-        '--btn-size',
-        `${Number(settings.icon_btn_size) || 36}px`,
-      );
+    const iconBtnPx = Math.max(24, Number(settings.icon_btn_size) || 36);
+    const iconPx = Math.max(12, Number(settings.icon_size) || 18);
+    const headerPadV = Math.max(4, Number(settings.header_padding_v) || 8);
+    const logoDesktopPx = Math.max(32, Number(settings.logo_desktop) || 66);
+    const bannerDeskPx = Math.max(
+      140,
+      Number(settings.banner_height_desktop) || 320,
+    );
+    const bannerMobPx = Math.max(
+      120,
+      Number(settings.banner_height_mobile) || 200,
+    );
+    const mainMaxWidthPx = Math.max(
+      720,
+      Number(settings.main_max_width) || 1120,
+    );
+    const sectionGapPx = Math.max(12, Number(settings.section_gap) || 34);
+
+    root.style.setProperty('--btn-size', `${iconBtnPx}px`);
+    root.style.setProperty('--icon-btn-size', `${iconBtnPx}px`);
+    root.style.setProperty('--icon-size', `${iconPx}px`);
+    root.style.setProperty('--header-pad-v', `${headerPadV}px`);
+    root.style.setProperty('--logo-desktop', `${logoDesktopPx}px`);
+    root.style.setProperty('--banner-h-desktop', `${bannerDeskPx}px`);
+    root.style.setProperty('--banner-height-desktop', `${bannerDeskPx}px`);
+    root.style.setProperty('--banner-h-mobile', `${bannerMobPx}px`);
+    root.style.setProperty('--banner-height-mobile', `${bannerMobPx}px`);
+    root.style.setProperty('--main-max-w', `${mainMaxWidthPx}px`);
+    root.style.setProperty('--main-max-width', `${mainMaxWidthPx}px`);
+    root.style.setProperty('--section-gap', `${sectionGapPx}px`);
+
+    const headerEl = document.getElementById('chana-site-header');
+    if (headerEl) {
+      headerEl.style.backgroundImage = settings.header_image_url
+        ? `url("${String(settings.header_image_url).replace(/"/g, '')}")`
+        : '';
     }
-    if (settings.header_padding_v) {
-      root.style.setProperty(
-        '--header-pad-v',
-        `${Number(settings.header_padding_v) || 8}px`,
-      );
+
+    const logoEl = document.getElementById('chana-site-logo');
+    if (logoEl) {
+      if (settings.logo_url) {
+        logoEl.innerHTML = `<img src="${escapeHtml(settings.logo_url)}" alt="ちゃなすとあ">`;
+      } else {
+        logoEl.textContent = 'ちゃなすとあ';
+      }
     }
-    if (settings.logo_desktop) {
-      root.style.setProperty(
-        '--logo-desktop',
-        `${Number(settings.logo_desktop) || 66}px`,
-      );
+
+    const bannerImg = document.getElementById('chana-banner-img');
+    if (bannerImg && settings.banner_url) {
+      bannerImg.src = settings.banner_url;
     }
-    if (settings.banner_height_desktop) {
-      root.style.setProperty(
-        '--banner-h-desktop',
-        `${Number(settings.banner_height_desktop) || 320}px`,
-      );
-    }
-    if (settings.banner_height_mobile) {
-      root.style.setProperty(
-        '--banner-h-mobile',
-        `${Number(settings.banner_height_mobile) || 200}px`,
-      );
-    }
-    if (settings.main_max_width) {
-      root.style.setProperty(
-        '--main-max-w',
-        `${Number(settings.main_max_width) || 1120}px`,
-      );
-    }
-    if (settings.section_gap) {
-      root.style.setProperty(
-        '--section-gap',
-        `${Number(settings.section_gap) || 34}px`,
-      );
+
+    const bannerText = document.getElementById('chana-banner-text');
+    if (
+      bannerText &&
+      typeof settings.banner_text === 'string' &&
+      settings.banner_text.trim()
+    ) {
+      bannerText.textContent = settings.banner_text.trim();
     }
 
     const cartSvg = document.querySelector('[data-cart-svg]');
     if (cartSvg && CART_SVGS[settings.cart_icon_style]) {
       cartSvg.innerHTML = CART_SVGS[settings.cart_icon_style];
     }
+    const cartSvgInner = CART_SVGS[settings.cart_icon_style] || CART_SVGS.cart;
+    document.querySelectorAll('.chana-cart-icon').forEach((svg) => {
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', String(iconPx));
+      svg.setAttribute('height', String(iconPx));
+      svg.innerHTML = cartSvgInner;
+    });
+
     const searchSvg = document.querySelector('[data-search-svg]');
     if (searchSvg && SEARCH_SVGS[settings.search_icon_style]) {
       searchSvg.innerHTML = SEARCH_SVGS[settings.search_icon_style];
     }
+    const searchSvgInner =
+      SEARCH_SVGS[settings.search_icon_style] || SEARCH_SVGS.loupe;
+    document.querySelectorAll('.chana-search-icon').forEach((svg) => {
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('width', String(iconPx));
+      svg.setAttribute('height', String(iconPx));
+      svg.innerHTML = searchSvgInner;
+    });
   }
 
   async function handleCheckoutQueryStatus() {
