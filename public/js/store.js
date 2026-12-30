@@ -85,14 +85,18 @@
   }
 
   function getCartCount() {
-    return cart.reduce((sum, item) => sum + Number(item.qty || 0), 0);
+    return cart.reduce((sum, item) => sum + (Number(item?.qty) || 0), 0);
   }
 
   function renderCartBadge() {
     const count = getCartCount();
-    document.querySelectorAll('[data-cart-count]').forEach((el) => {
-      el.textContent = String(count);
-    });
+    document
+      .querySelectorAll(
+        '[data-cart-count], .chana-cart-qty-num, #header-cart-count, #drawer-cart-count',
+      )
+      .forEach((el) => {
+        el.textContent = String(count);
+      });
   }
 
   function saveCart() {
@@ -174,6 +178,17 @@
       titleEl.textContent = `${product.title}${optText} × ${qty} をカートに追加しました`;
     }
     if (popup) popup.hidden = false;
+  }
+
+  function openCartPage() {
+    closeAddedPopup();
+    if (window.location.hash === '#sec-cart-page') {
+      syncSubpageState();
+      renderCartPage();
+      scrollToTopInstant();
+    } else {
+      window.location.hash = 'sec-cart-page';
+    }
   }
 
   function addToCart(product, qty = 1, selectedOption = null) {
@@ -881,6 +896,7 @@
     allProducts = prodData.products || [];
     renderHomeLists();
     applyAllFilters();
+    renderCartBadge();
     renderCartPage();
 
     allNotices = Array.isArray(noticeData.notices) ? noticeData.notices : [];
@@ -923,6 +939,16 @@
 
     await handleCheckoutQueryStatus();
     updateScrollTopButton();
+  }
+
+  const searchForm = document.getElementById('chana-search-form');
+  if (searchForm) {
+    searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chana-search-input');
+      const q = String(input ? input.value : '').trim();
+      runSearch({ q });
+    });
   }
 
   document.addEventListener('click', (e) => {
@@ -986,6 +1012,7 @@
   }
 
   const browseMoreBtn = document.getElementById('btn-browse-more');
+  const viewCartBtn = document.getElementById('btn-view-cart');
   const popupBackdrop = document.getElementById('chana-popup-backdrop');
   const popupCloseBtn = document.getElementById('btn-close-added-popup');
   if (browseMoreBtn) {
@@ -1005,6 +1032,12 @@
       } else {
         syncSubpageState();
       }
+    });
+  }
+  if (viewCartBtn) {
+    viewCartBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      openCartPage();
     });
   }
   if (popupBackdrop) popupBackdrop.addEventListener('click', closeAddedPopup);
@@ -1075,6 +1108,10 @@
   window.addEventListener('resize', updateScrollTopButton);
   window.addEventListener('hashchange', () => {
     syncSubpageState();
+    if (window.location.hash === '#sec-cart-page') {
+      renderCartPage();
+      scrollToTopInstant();
+    }
     if (window.location.hash === '#sec-notice-detail') {
       renderNoticeDetail(activeNoticeId);
     }
