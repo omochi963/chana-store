@@ -37,24 +37,6 @@
         color: var(--ink-muted);
         padding: 2px 8px 6px;
       }
-      .admin-sidebar2 {
-        position: sticky;
-        top: 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding: 12px;
-        background: var(--bg-card);
-        border: 1px solid var(--border-soft);
-        border-radius: var(--radius-md);
-      }
-      .admin-sidebar2__title {
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        color: var(--ink-muted);
-        padding: 2px 8px 6px;
-      }
       .admin-tab-btn {
         display: flex;
         align-items: center;
@@ -141,14 +123,18 @@
       }
       .admin-table-wrap {
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
       }
       .admin-table {
         width: 100%;
-        table-layout: fixed;
+        min-width: 760px;
+        table-layout: auto;
         border-collapse: collapse;
         font-size: 13px;
       }
-      .admin-table th,
+      .admin-table th {
+        white-space: nowrap;
+      }
       .admin-table td {
         border-bottom: 1px solid var(--border-soft);
         padding: 10px 8px;
@@ -274,11 +260,13 @@
         >
           お知らせ
         </button>
-      </aside>
-      <aside class="admin-sidebar2" aria-label="タブ切り替えメニュー">
+
+        <div class="admin-sidebar__divider"></div>
+
         <a class="admin-tab-btn" href="/design">ショップのデザイン画面</a>
         <a class="admin-tab-btn" href="/">ストアを見る</a>
       </aside>
+
       <main class="admin-main">
         <section class="admin-tab-panel" data-admin-panel="orders">
           <div class="admin-card">
