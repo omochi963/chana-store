@@ -14,6 +14,108 @@
     return '¥' + Number(n || 0).toLocaleString('ja-JP');
   }
 
+  function normalizeAdminOptions(raw) {
+    let list = raw;
+    if (typeof raw === 'string') {
+      try {
+        list = JSON.parse(raw || '[]');
+      } catch (_) {
+        list = [];
+      }
+    }
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((o) => ({
+        label: String(o?.label ?? o?.name ?? '').trim(),
+        price_delta: Math.max(
+          0,
+          Math.round(Number(o?.price_delta ?? o?.priceDelta ?? 0) || 0),
+        ),
+      }))
+      .filter((o) => Boolean(o.label));
+  }
+
+  function collectOptionsFromForm() {
+    const container = document.getElementById('prod-options-rows');
+    if (!container) return [];
+    const rowEls = [...container.querySelectorAll('[data-option-row]')];
+    const seen = new Set();
+    const result = [];
+
+    for (const rowEl of rowEls) {
+      const label = String(
+        rowEl.querySelector('.prod-opt-label')?.value || '',
+      ).trim();
+      const deltaRaw = Number(
+        rowEl.querySelector('.prod-opt-delta')?.value || 0,
+      );
+      const priceDelta = Number.isFinite(deltaRaw)
+        ? Math.max(0, Math.round(deltaRaw))
+        : 0;
+      if (!label || seen.has(label)) continue;
+      seen.add(label);
+      result.push({ label, price_delta: priceDelta });
+    }
+    return result;
+  }
+
+  function renderOptionRows(options = []) {
+    const container = document.getElementById('prod-options-rows');
+    if (!container) return;
+
+    const rows = Array.isArray(options) ? options : [];
+    if (rows.length === 0) {
+      container.innerHTML =
+        '<div style="font-size:12px;color:var(--ink-muted);">オプション未設定（空欄のままでも登録できます）</div>';
+      return;
+    }
+
+    container.innerHTML = rows
+      .map(
+        (opt, idx) => `
+          <div class="admin-upload-row" data-option-row="${idx}" style="gap:8px;">
+            <input
+              type="text"
+              class="chana-form-input prod-opt-label"
+              placeholder="オプション名（例：Lサイズ）"
+              value="${escapeHtml(opt.label)}"
+              style="flex:2 1 180px;"
+            >
+            <input
+              type="number"
+              class="chana-form-input prod-opt-delta"
+              placeholder="＋価格（円）"
+              min="0"
+              step="1"
+              value="${Number(opt.price_delta || 0)}"
+              style="flex:1 1 120px;"
+            >
+            <button type="button" class="btn-sm btn-sm--danger" data-remove-option-row="${idx}">削除</button>
+          </div>
+        `,
+      )
+      .join('');
+
+    container.querySelectorAll('[data-remove-option-row]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetIdx = Number(btn.getAttribute('data-remove-option-row'));
+        const current = collectOptionsFromForm();
+        current.splice(targetIdx, 1);
+        renderOptionRows(current);
+      });
+    });
+  }
+
+  function bindOptionRowsControls() {
+    const addBtn = document.getElementById('add-option-row-btn');
+    if (!addBtn) return;
+    addBtn.addEventListener('click', () => {
+      const current = collectOptionsFromForm();
+      current.push({ label: '', price_delta: 0 });
+      renderOptionRows(current);
+    });
+  }
+
   function initAdminTabs() {
     const buttons = [...document.querySelectorAll('[data-admin-tab]')];
     const panels = [...document.querySelectorAll('[data-admin-panel]')];
@@ -379,6 +481,7 @@
     document.getElementById('prod-submit-btn').textContent = '商品を保存';
     document.getElementById('prod-cancel-edit').hidden = true;
     resetProductImageUploader();
+    renderOptionRows([]);
   }
 
   async function saveInlineTaxonomy(productId, category, tags) {
@@ -397,6 +500,7 @@
       image_url: prod.image_url || '',
       is_popular: prod.is_popular ? 1 : 0,
       description: prod.description || '',
+      options: normalizeAdminOptions(prod.options ?? prod.options_json),
     };
 
     const res = await fetch(`/api/products/${productId}`, {
@@ -424,11 +528,18 @@
         const thumbSrc =
           p.image_url ||
           `https://placehold.co/120x120/F3E8DA/7A4E34?text=${encodeURIComponent(p.title)}`;
+        const opts = normalizeAdminOptions(p.options ?? p.options_json);
+        const optSummary = opts.length
+          ? `<div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">必須オプション: ${opts.map((o) => `${escapeHtml(o.label)}(+${formatYen(o.price_delta)})`).join(' / ')}</div>`
+          : '';
         return `
           <tr data-prod-row="${p.id}">
             <td>#${p.id}</td>
             <td><img class="admin-thumb" src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(p.title)}"></td>
-            <td><strong>${escapeHtml(p.title)}</strong></td>
+            <td>
+              <strong>${escapeHtml(p.title)}</strong>
+              ${optSummary}
+            </td>
             <td>
               <input
                 type="text"
@@ -526,6 +637,7 @@
         if (statusEl) statusEl.textContent = '';
         document.getElementById('prod-popular').checked = Boolean(p.is_popular);
         document.getElementById('prod-desc').value = p.description || '';
+        renderOptionRows(normalizeAdminOptions(p.options ?? p.options_json));
         document.getElementById('prod-submit-btn').textContent = '商品を更新';
         document.getElementById('prod-cancel-edit').hidden = false;
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -793,6 +905,7 @@
         image_url: document.getElementById('prod-image').value,
         is_popular: document.getElementById('prod-popular').checked ? 1 : 0,
         description: document.getElementById('prod-desc').value,
+        options: collectOptionsFromForm(),
       };
 
       const url = id ? `/api/products/${id}` : '/api/products';
@@ -858,6 +971,8 @@
 
   initAdminTabs();
   bindProductImageUploader();
+  bindOptionRowsControls();
+  renderOptionRows([]);
   loadProducts();
   loadTaxonomies();
   loadNotices();
